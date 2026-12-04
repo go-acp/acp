@@ -3,10 +3,10 @@ package agent
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
