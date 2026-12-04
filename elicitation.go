@@ -10,21 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-// ValidateElicitationContent checks the content of an accepted form
-// elicitation against the requested schema. The spec asks Clients to
-// validate submitted values before they respond, and Agents to validate
-// them again.
-//
-// It checks that each required property has a value, that each value has
-// the JSON type of its property, and the constraints of the schema:
-// minLength and maxLength (in characters), enum and oneOf, minimum and
-// maximum, minItems and maxItems, and the options of a multi select. It
-// does not check a string's format: the spec lets a Client treat an
-// unknown format as plain text. A property of a custom or future type
-// ([OtherElicitationPropertySchema]) accepts any value. A name that the
-// schema does not define is an error.
-//
-// A nil schema accepts only empty content.
 func ValidateElicitationContent(schema *ElicitationSchema, content map[string]jsontext.Value) error {
 	var properties map[string]ElicitationPropertySchema
 	var required []string
@@ -118,7 +103,7 @@ func validateProperty(property ElicitationPropertySchema, value jsontext.Value) 
 				options = append(options, option.Const)
 			}
 		default:
-			// Items of a custom or future form: any strings.
+
 			return nil
 		}
 		for _, choice := range selected {
@@ -127,7 +112,7 @@ func validateProperty(property ElicitationPropertySchema, value jsontext.Value) 
 			}
 		}
 	}
-	// A custom or future property type accepts any value.
+
 	return nil
 }
 

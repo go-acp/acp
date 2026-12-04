@@ -32,7 +32,6 @@ func (e *emitter) formatted() ([]byte, error) {
 	return source, nil
 }
 
-// doc writes a Go comment from a schema description.
 func (e *emitter) doc(indent, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -48,9 +47,6 @@ func (e *emitter) doc(indent, text string) {
 	}
 }
 
-// unstableDoc writes the "Unstable:" paragraph of an item that only the
-// unstable schema has. what names the item: "type", "field" and so on.
-// hasDoc reports whether a doc comment comes before it.
 func (e *emitter) unstableDoc(indent, what string, hasDoc bool) {
 	if hasDoc {
 		e.printf("%s//\n", indent)
@@ -58,8 +54,6 @@ func (e *emitter) unstableDoc(indent, what string, hasDoc bool) {
 	e.printf("%s// Unstable: this %s is only in the unstable schema\n%s// (schema.unstable.json). It can change or go away with any schema update.\n", indent, what, indent)
 }
 
-// docWithUnstable writes a doc comment and, for an unstable item, its
-// "Unstable:" paragraph.
 func (e *emitter) docWithUnstable(indent, text, what string, unstable bool) {
 	e.doc(indent, text)
 	if unstable {
@@ -95,8 +89,6 @@ func emitTypes(m *model, version string) ([]byte, error) {
 	return e.formatted()
 }
 
-// emitAlternatives writes the oneOf alternatives that the emitted structs
-// use.
 func (e *emitter) emitAlternatives() {
 	used := map[*alternativeRule]bool{}
 	for _, structType := range e.model.structs {
@@ -133,7 +125,6 @@ func alternativeVar(rule *alternativeRule) string {
 	return lowerFirst(defTypeName(rule.defName)) + "Alternative"
 }
 
-// stringSlice returns a Go []string literal.
 func stringSlice(values []string) string {
 	quoted := make([]string, 0, len(values))
 	for _, value := range values {
@@ -142,7 +133,6 @@ func stringSlice(values []string) string {
 	return "[]string{" + strings.Join(quoted, ", ") + "}"
 }
 
-// oneOfLiteral returns a Go [][]*alternativeSpec literal.
 func oneOfLiteral(groups []oneOfGroup) string {
 	var builder strings.Builder
 	builder.WriteString("[][]*alternativeSpec{")
@@ -174,7 +164,7 @@ func (e *emitter) emitEnum(enum *enumType) {
 	e.printf("type %s %s\n\n", enum.name, enum.base)
 	e.printf("const (\n")
 	for _, value := range enum.values {
-		// The values of an unstable type need no mark of their own.
+
 		e.docWithUnstable("", value.doc, "value", value.unstable && !enum.unstable)
 		if enum.integer {
 			e.printf("%s %s = %s\n", value.goName, enum.name, value.value)
@@ -199,7 +189,6 @@ func (e *emitter) emitEnum(enum *enumType) {
 	}
 }
 
-// unionAncestors returns the union and every union that contains it.
 func (e *emitter) unionAncestors(name string) []string {
 	result := []string{name}
 	union := e.model.unionByName[name]
@@ -232,8 +221,7 @@ func (e *emitter) emitUnion(union *unionType) {
 	if union.unstable {
 		e.unstableDoc("", "type", true)
 	}
-	// A nested union also has the markers of the unions that contain it, so
-	// that its interface converts to theirs.
+
 	e.printf("type %s interface {\n", union.name)
 	for _, ancestor := range e.unionAncestors(union.name) {
 		e.printf("is%s()\n", ancestor)
@@ -258,18 +246,14 @@ func (e *emitter) emitUnion(union *unionType) {
 			e.printf("var %s = %s\n\n", otherSpecVar(union), spec)
 		}
 	}
-	// Marshal.
-	// The marshaler takes a pointer to the interface. A marshaler for the
-	// interface type itself would also match every concrete type that
-	// implements it, such as a ToolCallUpdate inside a permission request.
+
 	e.printf("func marshal%s(enc *jsontext.Encoder, pointer *%s) error {\nif err := checkVariant(%q, *pointer); err != nil {\nreturn err\n}\nswitch value := (*pointer).(type) {\n", union.name, union.name, union.name)
 	e.printf("case nil:\nreturn enc.WriteToken(jsontext.Null)\n")
 	for _, variant := range union.variants {
 		if variant.nested {
 			continue
 		}
-		// Marshal the method-less wire type: the variant type itself
-		// implements the union, so its marshaler would match again.
+
 		e.printf("case *%s:\nif err := value.validate(); err != nil {\nreturn err\n}\nreturn marshalVariant(enc, %q, %q, (*%sWire)(value))\n", variant.typeName, union.tagField, variant.tag, lowerFirst(variant.typeName))
 	}
 	for _, variant := range union.variants {
@@ -282,7 +266,7 @@ func (e *emitter) emitUnion(union *unionType) {
 		e.printf("case *Other%s:\nreturn marshalOther(enc, %q, %q, value.Type, value.Raw, %s, %s)\n", union.name, union.name, union.tagField, knownTagsVar(union), e.otherSpecRef(union))
 	}
 	e.printf("}\nreturn fmt.Errorf(\"acp: %s: unsupported variant type %%T\", *pointer)\n}\n\n", union.name)
-	// Unmarshal.
+
 	e.printf("func unmarshal%s(dec *jsontext.Decoder, value *%s) error {\n", union.name, union.name)
 	e.printf("raw, tag, err := readTagged(dec, %q)\nif err != nil {\nreturn fmt.Errorf(\"acp: %s: %%w\", err)\n}\n", union.tagField, union.name)
 	e.printf("if raw == nil {\n*value = nil\nreturn nil\n}\nopts := dec.Options()\nswitch tag {\n")
@@ -331,7 +315,7 @@ func (e *emitter) emitStruct(structType *structType) error {
 	}
 	e.printf("// validate reports a value that the decoder would reject.\n")
 	e.printf("func (v *%s) validate() error {\n", structType.name)
-	// A typed nil pointer in a union reaches validate.
+
 	e.printf("if v == nil {\nreturn errors.New(%s)\n}\n", strconv.Quote("acp: "+structType.name+": nil value"))
 	for _, check := range checks {
 		e.printf("if %s {\nreturn errors.New(%s)\n}\n", check.condition, strconv.Quote("acp: "+structType.name+": "+check.message))
@@ -426,10 +410,6 @@ func (e *emitter) emitSpec(structType *structType) {
 	e.printf("}\n\n")
 }
 
-// variantSpecLiteral returns a variantSpec literal for the rules of a
-// variant, or "" when there is nothing to check. For a flattened struct,
-// only the members whose struct field cannot hold the variant type get a
-// validator; for the fallback of a union, every typed member does.
 func (e *emitter) variantSpecLiteral(rules *variantRules, flattened *structType) string {
 	if rules == nil {
 		return ""
@@ -477,8 +457,6 @@ func otherSpecVar(union *unionType) string {
 	return "other" + union.name + "Spec"
 }
 
-// otherSpecRef returns the expression for the fallback rules of a union,
-// or "nil" when the fallback has nothing to check.
 func (e *emitter) otherSpecRef(union *unionType) string {
 	if e.variantSpecLiteral(union.other, nil) == "" {
 		return "nil"
@@ -501,8 +479,6 @@ func (e *emitter) emitCodecList() {
 	e.printf("}\n}\n")
 }
 
-// methodDirections are the Go direction constants of the x-methods sides.
-// A side names the receiver of its methods.
 var methodDirections = map[string]string{
 	"agent":    "directionClientToAgent",
 	"client":   "directionAgentToClient",
@@ -510,7 +486,6 @@ var methodDirections = map[string]string{
 	"proxy":    "directionProxy",
 }
 
-// methodWords describe the x-methods sides in method constant docs.
 var methodWords = map[string]string{
 	"agent":    "Client to Agent",
 	"client":   "Agent to Client",
@@ -531,8 +506,7 @@ func emitMethods(m *model, version string) ([]byte, error) {
 	}
 	e.printf("// SchemaVersion is the ACP schema that the protocol types are generated\n// from: a release tag, or the upstream commit of an unreleased schema.\nconst SchemaVersion = %q\n\n", version)
 	e.printf("// Method names.\nconst (\n")
-	// One constant for each name. A name with several entries, such as
-	// mcp/message, lists each form.
+
 	for index := 0; index < len(m.methods); {
 		end := index + 1
 		for end < len(m.methods) && m.methods[end].name == m.methods[index].name {
@@ -546,7 +520,7 @@ func emitMethods(m *model, version string) ([]byte, error) {
 			if entry.notification {
 				kind = "notification"
 			}
-			// Forms of one side share the direction words.
+
 			if formIndex+1 < len(forms) && forms[formIndex+1].side == entry.side {
 				descriptions = append(descriptions, kind)
 			} else {
@@ -586,8 +560,6 @@ func emitMethods(m *model, version string) ([]byte, error) {
 	return e.formatted()
 }
 
-// jsonTagName quotes a JSON member name for a json/v2 struct tag when it is
-// not a plain identifier.
 func jsonTagName(tag string) string {
 	name, options, _ := strings.Cut(tag, ",")
 	for _, r := range name {
@@ -607,7 +579,7 @@ func lowerFirst(name string) string {
 	if name == "" {
 		return name
 	}
-	// Keep leading initialisms readable: "MCPServer" -> "mcpServer".
+
 	index := 0
 	for index < len(name) && name[index] >= 'A' && name[index] <= 'Z' {
 		index++
@@ -627,10 +599,6 @@ type requiredCheck struct {
 	message   string
 }
 
-// validateChecks returns the encode-time checks of a struct. Each check is
-// a rule that the decoder enforces: required members that would encode as
-// null or as nothing, closed enum values, minItems, null items, and the
-// rules of a flattened discriminator and of oneOf groups.
 func (e *emitter) validateChecks(structType *structType) ([]requiredCheck, error) {
 	var checks []requiredCheck
 	add := func(condition, message string) {
@@ -641,8 +609,7 @@ func (e *emitter) validateChecks(structType *structType) ([]requiredCheck, error
 		guard := ""
 		switch {
 		case structField.patch:
-			// A Patch holds its value in an unexported field of the same
-			// package.
+
 			guard = access + ".IsSet() && "
 			access += ".value"
 		case strings.HasPrefix(structField.goType, "*"):
@@ -666,8 +633,7 @@ func (e *emitter) validateChecks(structType *structType) ([]requiredCheck, error
 			add(condition, "member "+structField.jsonName+" has a value that the schema does not define")
 		}
 		if ref.elem != nil && e.isClosedEnum(ref.elem.expr) {
-			// No schema type needs this yet. Fail rather than write a value
-			// that the decoder rejects.
+
 			return nil, fmt.Errorf("field %s: items of a closed enum are not supported", structField.jsonName)
 		}
 		if structField.minItems > 0 {
@@ -692,7 +658,7 @@ func (e *emitter) validateChecks(structType *structType) ([]requiredCheck, error
 			add(guard+helper+"("+access+")", "member "+structField.jsonName+" has a nil item")
 		}
 		if structField.nonNullItems && ref.elem.kind == kindRaw {
-			// No schema type needs this yet, as above.
+
 			return nil, fmt.Errorf("field %s: raw items that must not be null are not supported", structField.jsonName)
 		}
 	}
@@ -758,7 +724,7 @@ func (e *emitter) validateChecks(structType *structType) ([]requiredCheck, error
 	}
 	otherCondition := fmt.Sprintf("!v.%s.Known()", tagField.goName)
 	if !tagField.required {
-		// An absent discriminator selects no variant.
+
 		otherCondition = fmt.Sprintf("v.%s != \"\" && %s", tagField.goName, otherCondition)
 	}
 	if err := variantChecks(otherCondition, "with a custom or future value", structType.otherVariant); err != nil {
@@ -767,8 +733,6 @@ func (e *emitter) validateChecks(structType *structType) ([]requiredCheck, error
 	return checks, nil
 }
 
-// oneOfCondition returns a Go condition that is true when exactly one
-// alternative of a oneOf group matches.
 func (e *emitter) oneOfCondition(structType *structType, group oneOfGroup) (string, error) {
 	alternatives := make([]string, 0, len(group))
 	for _, rule := range group {
@@ -787,7 +751,7 @@ func (e *emitter) oneOfCondition(structType *structType, group oneOfGroup) (stri
 		for _, name := range rule.forbidden {
 			forbidden := e.fieldByJSON(structType, name)
 			if forbidden == nil {
-				// A member that is not a field is never written.
+
 				continue
 			}
 			zero := e.zeroCondition("v."+forbidden.goName, forbidden.goType)
@@ -804,7 +768,6 @@ func (e *emitter) oneOfCondition(structType *structType, group oneOfGroup) (stri
 	return "exactlyOne(" + strings.Join(alternatives, ", ") + ")", nil
 }
 
-// negate returns the negation of a condition from zeroCondition.
 func negate(condition string) string {
 	switch {
 	case strings.HasSuffix(condition, " == nil"):
@@ -823,14 +786,11 @@ func alternativeNames(group oneOfGroup) string {
 	return strings.Join(names, ", ")
 }
 
-// isClosedEnum reports whether a Go type is an enum with a closed set of
-// values.
 func (e *emitter) isClosedEnum(goType string) bool {
 	enum, ok := e.model.enumByName[goType]
 	return ok && !enum.open
 }
 
-// enumZero returns the zero value literal of an enum type.
 func (e *emitter) enumZero(goType string) string {
 	if e.model.enumByName[goType].integer {
 		return "0"
@@ -838,8 +798,6 @@ func (e *emitter) enumZero(goType string) string {
 	return `""`
 }
 
-// zeroCondition returns a Go condition that is true when the expression
-// has its zero value, or "" when the type has no simple zero test.
 func (e *emitter) zeroCondition(expression, goType string) string {
 	switch {
 	case strings.HasPrefix(goType, "*"), strings.HasPrefix(goType, "[]"), strings.HasPrefix(goType, "map["):

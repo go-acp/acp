@@ -12,11 +12,8 @@ import (
 	"github.com/go-acp/acp"
 )
 
-// EntityKind is the type of a timeline entity. An entity is identified by
-// its kind and its ID together.
 type EntityKind int
 
-// The entity kinds.
 const (
 	KindUserMessage EntityKind = iota + 1
 	KindAgentMessage
@@ -26,35 +23,24 @@ const (
 	KindTerminal
 	KindPlan
 	KindCompaction
-	KindUnknown // an update that the pinned schema does not define
+	KindUnknown
 )
 
-// EntityRef is one entry of the timeline.
 type EntityRef struct {
 	Kind EntityKind
-	// ID is the entity's ID. For KindUnknown it is the index in
-	// Session.Unknown.
+
 	ID string
 }
 
-// Cursor is a session cursor.
-//
-// Unstable: session cursors are only in the unstable schema.
 type Cursor struct {
 	ID acp.CursorID
-	// Anchor is where the cursor is. The first update fixes it. It is nil
-	// when the first update had none: a Client must not place such a
-	// cursor.
+
 	Anchor acp.CursorAnchor
-	// Capabilities are the methods that accept the cursor, replaced whole.
-	// Nil means that no method accepts it.
+
 	Capabilities *acp.CursorCapabilities
 	Meta         acp.Meta
 }
 
-// Entity returns the timeline entity that the cursor is anchored to, and
-// on which side of it the cursor is. It returns false for a cursor without
-// an anchor, or with an anchor of a custom or future type.
 func (c *Cursor) Entity() (EntityRef, acp.CursorAnchorPosition, bool) {
 	switch anchor := c.Anchor.(type) {
 	case *acp.CursorUserMessageAnchor:
@@ -73,66 +59,44 @@ func (c *Cursor) Entity() (EntityRef, acp.CursorAnchorPosition, bool) {
 	return EntityRef{}, "", false
 }
 
-// ReplayState says what the Store knows about a history replay.
 type ReplayState int
 
-// The replay states.
 const (
-	ReplayNone       ReplayState = iota // no replay was requested
-	ReplayInProgress                    // resume with replay sent; replay_complete not seen
-	ReplayMarked                        // replay_complete seen; the response is pending
-	ReplayComplete                      // the replay finished
-	ReplayTruncated                     // the resume failed before replay_complete
+	ReplayNone ReplayState = iota
+	ReplayInProgress
+	ReplayMarked
+	ReplayComplete
+	ReplayTruncated
 )
 
-// Lifecycle is what the Client knows about whether a session is open on
-// the connection. It is not about foreground work: see
-// [Session.IsActive].
 type Lifecycle int
 
 const (
-	// LifecycleUnknown is the zero value: the Store saw no setup, close or
-	// delete outcome for the session. A child session, and a session in a
-	// Store on the Agent side, stay unknown until such an outcome.
 	LifecycleUnknown Lifecycle = iota
-	// LifecycleOpen: a session/new or session/resume of the session
-	// succeeded, and no close or delete followed.
+
 	LifecycleOpen
-	// LifecycleClosed: a session/close of the session or of an ancestor
-	// succeeded, or was answered with -32002. A resume can open it again.
+
 	LifecycleClosed
-	// LifecycleDeleted: a session/delete of the session succeeded, or was
-	// answered with -32002. A deleted session cannot be resumed.
+
 	LifecycleDeleted
 )
 
-// Activity is the foreground activity of a session, from its latest state.
-// It joins State and StateUnconfirmed into one value for a UI.
 type Activity int
 
-// The activities.
 const (
-	// ActivityUnconfirmed: the state was discarded, by a resume of the
-	// session's root or by the close of an ancestor, or a child was
-	// announced without a state, and no state followed.
 	ActivityUnconfirmed Activity = iota + 1
-	// ActivityIdle: no foreground work. Also the default before the first
-	// state_update of a session that is not a child.
+
 	ActivityIdle
-	// ActivityRunning: foreground work runs.
+
 	ActivityRunning
-	// ActivityRequiresAction: foreground work waits for the user.
+
 	ActivityRequiresAction
-	// ActivityUnknown: the Agent sent the "unknown" state.
+
 	ActivityUnknown
-	// ActivityCustom: a state that the pinned schema does not define. The
-	// spec says to show it as busy.
+
 	ActivityCustom
 )
 
-// String returns a short lowercase label, such as "requires action". For
-// ActivityCustom, the name of the custom state is the Type of the
-// *acp.OtherStateUpdate in State.
 func (a Activity) String() string {
 	switch a {
 	case ActivityUnconfirmed:
@@ -151,7 +115,6 @@ func (a Activity) String() string {
 	return fmt.Sprintf("Activity(%d)", int(a))
 }
 
-// String returns a short lowercase label, such as "open".
 func (l Lifecycle) String() string {
 	switch l {
 	case LifecycleUnknown:
@@ -185,26 +148,23 @@ func activityOf(state acp.StateUpdate, unconfirmed bool) Activity {
 	return ActivityCustom
 }
 
-// Message is a user message, Agent message, Agent thought, or
-// session-directed message.
 type Message struct {
 	ID      acp.MessageID
 	Content []acp.ContentBlock
 	Meta    acp.Meta
-	// The participants of a session-directed message.
+
 	SenderSessionID    acp.SessionID
 	RecipientSessionID acp.SessionID
 	SenderMessageID    acp.MessageID
 	RecipientMessageID acp.MessageID
 }
 
-// ToolCall is the state of one tool call.
 type ToolCall struct {
 	ID           acp.ToolCallID
 	Name         string
 	Title        string
-	Kind         acp.ToolKind       // "other" until reported
-	Status       acp.ToolCallStatus // "pending" until reported
+	Kind         acp.ToolKind
+	Status       acp.ToolCallStatus
 	Content      []acp.ToolCallContent
 	Locations    []acp.ToolCallLocation
 	RawInput     jsontext.Value
@@ -213,18 +173,13 @@ type ToolCall struct {
 	Meta         acp.Meta
 }
 
-// Terminal is the state of one display-only terminal.
 type Terminal struct {
 	ID      acp.TerminalID
 	Command string
 	Cwd     acp.AbsolutePath
-	// Output is the decoded output bytes. Each chunk is decoded before it
-	// is appended, as the spec requires. With Store.MaxTerminalOutput, it
-	// is the last bytes of the output.
+
 	Output []byte
-	// DroppedOutput is the number of bytes before Output that the Store
-	// dropped for Store.MaxTerminalOutput since the last output snapshot.
-	// The offset of Output in the whole output is DroppedOutput.
+
 	DroppedOutput int64
 	ExitStatus    *acp.TerminalExitStatus
 	Size          *acp.TerminalSize
@@ -232,39 +187,33 @@ type Terminal struct {
 	Meta          acp.Meta
 }
 
-// Compaction is the state of one context compaction.
 type Compaction struct {
 	ID      acp.CompactionID
-	Status  acp.CompactionStatus // "in_progress" until reported
+	Status  acp.CompactionStatus
 	Summary []acp.ContentBlock
 	Error   string
 	Meta    acp.Meta
 }
 
-// Child is a child session that the Agent announced with subagent_update.
 type Child struct {
 	ID                    acp.SessionID
 	Parent                acp.SessionID
 	Title                 string
 	Description           string
-	Cwd                   acp.AbsolutePath   // empty: inherited from the parent
-	AdditionalDirectories []acp.AbsolutePath // nil: inherited from the parent
-	// Capabilities are replaced whole. Nil permits nothing.
+	Cwd                   acp.AbsolutePath
+	AdditionalDirectories []acp.AbsolutePath
+
 	Capabilities *acp.SubagentSessionCapabilities
-	// State and StateUnconfirmed are a copy of the fields of the child's
-	// own Session. The child has one state: a state_update of the child
-	// and a state mirrored in subagent_update both change it.
+
 	State            acp.StateUpdate
 	StateUnconfirmed bool
 	Meta             acp.Meta
 }
 
-// Activity returns the child's activity. See [Session.Activity].
 func (c *Child) Activity() Activity {
 	return activityOf(c.State, c.StateUnconfirmed)
 }
 
-// Usage is the latest usage_update.
 type Usage struct {
 	Used uint64
 	Size uint64
@@ -272,11 +221,9 @@ type Usage struct {
 	Meta acp.Meta
 }
 
-// Session is the state of one session.
 type Session struct {
 	ID acp.SessionID
 
-	// Timeline lists the entities in the order they were first seen.
 	Timeline        []EntityRef
 	UserMessages    map[acp.MessageID]*Message
 	AgentMessages   map[acp.MessageID]*Message
@@ -286,32 +233,19 @@ type Session struct {
 	Terminals       map[acp.TerminalID]*Terminal
 	Plans           map[acp.PlanID]acp.PlanUpdateContent
 	Compactions     map[acp.CompactionID]*Compaction
-	// Unknown are updates that the pinned schema does not define, kept with
-	// their raw JSON.
+
 	Unknown []*acp.OtherSessionUpdate
 
 	Children map[acp.SessionID]*Child
 
-	// State is the latest state snapshot. Nil means the default: idle,
-	// unless StateUnconfirmed is set.
 	State acp.StateUpdate
-	// StateUnconfirmed is set when a resume of the session's root
-	// discarded its state, as the spec requires for child sessions: its
-	// activity is unknown until the next state_update. IsActive and
-	// IsQuiet both report false meanwhile.
+
 	StateUnconfirmed bool
-	// Completions counts the idle transitions that ended foreground work:
-	// an idle after running, requires_action or a custom state. A custom
-	// (unrecognized) state counts as busy, as the spec requires, so an idle
-	// after it counts also when no running came before it. A repeated idle
-	// snapshot does not count. An idle after the unknown state, or after a
-	// discarded (unconfirmed) state, does not count either: it restores a
-	// known state and does not tell that work ended.
+
 	Completions int
-	// LastStopReason is the stop reason of the latest completion.
+
 	LastStopReason acp.StopReason
-	// Background is the latest reported background list. It is only
-	// meaningful when BackgroundReported is set.
+
 	Background         []acp.BackgroundWork
 	BackgroundReported bool
 
@@ -321,38 +255,21 @@ type Session struct {
 	UpdatedAt         string
 	InfoMeta          acp.Meta
 	Usage             *Usage
-	// Notices are the live notices received, which are not history.
-	// Store.MaxNotices bounds them.
+
 	Notices []*acp.Notice
 
-	// Cursors are the session cursors, by ID: positions in the timeline
-	// that methods such as session/fork accept. A full replay discards
-	// them, and the replay announces them again.
-	//
-	// Unstable: session cursors are only in the unstable schema.
 	Cursors map[acp.CursorID]*Cursor
-	// PromptSuggestions are the prompts that the Agent predicts the user
-	// sends next, most likely first. Each update replaces the list. They
-	// are not history.
-	//
-	// Unstable: prompt suggestions are only in the unstable schema.
+
 	PromptSuggestions []acp.PromptSuggestion
 
-	// Replay is the state of the latest replay of this session: for a
-	// child, the replay of a resume of its root.
 	Replay ReplayState
 
-	// Lifecycle tells whether the session is open on the connection, from
-	// the outcomes of session/new, session/resume, session/close and
-	// session/delete.
 	Lifecycle Lifecycle
 
-	// tails are the text buffers of the text blocks that the Store built
-	// from chunks, by entity (see appendText).
 	tails map[EntityRef]*textTail
-	// maxTerminalOutput is Store.MaxTerminalOutput.
+
 	maxTerminalOutput int
-	// maxNotices is Store.MaxNotices.
+
 	maxNotices int
 }
 
@@ -377,15 +294,10 @@ func (s *Session) resetEntities() {
 	s.Cursors = map[acp.CursorID]*Cursor{}
 }
 
-// Activity returns the session's foreground activity.
 func (s *Session) Activity() Activity {
 	return activityOf(s.State, s.StateUnconfirmed)
 }
 
-// IsActive reports whether foreground work is running or waiting for the
-// user, as far as the latest snapshot says. A custom (unrecognized) state
-// is active: the spec says to show it as busy until a known state arrives.
-// The unknown state is not active.
 func (s *Session) IsActive() bool {
 	switch s.State.(type) {
 	case *acp.RunningStateUpdate, *acp.RequiresActionStateUpdate, *acp.OtherStateUpdate:
@@ -394,8 +306,6 @@ func (s *Session) IsActive() bool {
 	return false
 }
 
-// IsQuiet reports whether nothing runs: the session is idle and the
-// reported background list is empty.
 func (s *Session) IsQuiet() bool {
 	switch s.State.(type) {
 	case nil, *acp.IdleStateUpdate:
@@ -445,11 +355,11 @@ func (s *Session) apply(update acp.SessionUpdate) {
 			if _, known := s.Plans[planID]; !known {
 				s.Timeline = append(s.Timeline, EntityRef{Kind: KindPlan, ID: string(planID)})
 			}
-			// A plan_update replaces the whole plan, even of an unknown type.
+
 			s.Plans[planID] = clonePlan(update.Plan)
 		}
 	case *acp.PlanRemoved:
-		// A plan_removed for an unknown planId is ignored.
+
 		if _, known := s.Plans[update.PlanID]; known {
 			delete(s.Plans, update.PlanID)
 			s.Timeline = slices.DeleteFunc(s.Timeline, func(ref EntityRef) bool {
@@ -477,7 +387,7 @@ func (s *Session) apply(update acp.SessionUpdate) {
 		s.applySubagent(update)
 	case acp.StateUpdate:
 		s.applyState(update)
-	// Copies: the caller may reuse the lists of an update.
+
 	case *acp.AvailableCommandsUpdate:
 		s.AvailableCommands = slices.Clone(update.AvailableCommands)
 	case *acp.ConfigOptionUpdate:
@@ -507,7 +417,7 @@ func (s *Session) apply(update acp.SessionUpdate) {
 			cursor = &Cursor{ID: update.CursorID}
 			s.Cursors[update.CursorID] = cursor
 		}
-		// The first anchor is fixed.
+
 		if anchor, ok := update.Anchor.Get(); ok && cursor.Anchor == nil {
 			cursor.Anchor = anchor
 		}
@@ -536,8 +446,7 @@ func (s *Session) message(kind EntityKind, messages map[acp.MessageID]*Message, 
 }
 
 func upsertMessage(message *Message, content acp.Patch[[]acp.ContentBlock], meta acp.Patch[acp.Meta]) {
-	// A concrete content replaces everything, including chunks; null and
-	// [] clear it; omitted leaves it.
+
 	if content.IsSet() || content.IsNull() {
 		replacement, _ := content.Get()
 		message.Content = slices.Clone(replacement)
@@ -550,19 +459,12 @@ func (s *Session) appendMessageChunk(kind EntityKind, messages map[acp.MessageID
 	message.Content = s.appendText(EntityRef{Kind: kind, ID: string(messageID)}, message.Content, block)
 }
 
-// textTail is the text of the last block of an entity's content, when the
-// Store built that block from chunks.
 type textTail struct {
 	text strings.Builder
-	// block is the block that holds the text now. The tail applies only
-	// while it is the last block of the content: an upsert or another
-	// block ends it.
+
 	block *acp.TextContent
 }
 
-// mergeable reports whether a chunk's block can join the text before it:
-// plain text, with no annotations and no metadata. The spec reads adjacent
-// text blocks as one text.
 func mergeable(block acp.ContentBlock) (*acp.TextContent, bool) {
 	text, ok := block.(*acp.TextContent)
 	if !ok || text == nil || text.Annotations != nil || len(text.Meta) > 0 {
@@ -571,13 +473,6 @@ func mergeable(block acp.ContentBlock) (*acp.TextContent, bool) {
 	return text, true
 }
 
-// joinText applies a chunk's plain text block to an entity whose last
-// block is previous. It returns the block to store, and whether that block
-// replaces previous (the text joins it) or follows it. A text joins only a
-// block that the Store built from earlier chunks. The text grows in a
-// buffer, so the cost stays linear, and each change makes a new block: a
-// snapshot may share the old one. The new block is the Store's own, also
-// when the caller reuses its block.
 func (s *Session) joinText(ref EntityRef, previous acp.ContentBlock, text *acp.TextContent) (*acp.TextContent, bool) {
 	tail := s.tails[ref]
 	if tail != nil && previous != nil && previous == acp.ContentBlock(tail.block) {
@@ -595,10 +490,6 @@ func (s *Session) joinText(ref EntityRef, previous acp.ContentBlock, text *acp.T
 	return tail.block, false
 }
 
-// appendText appends a chunk's block to content and returns the content.
-// Plain text joins the text before it (see joinText), so a streamed
-// message keeps one block, not one block per chunk. Other blocks are
-// appended as they are.
 func (s *Session) appendText(ref EntityRef, content []acp.ContentBlock, block acp.ContentBlock) []acp.ContentBlock {
 	text, ok := mergeable(block)
 	if !ok {
@@ -613,14 +504,12 @@ func (s *Session) appendText(ref EntityRef, content []acp.ContentBlock, block ac
 	if !replaces {
 		return append(content, joined)
 	}
-	// A new slice: a snapshot may share the old array.
+
 	replaced := slices.Clone(content)
 	replaced[len(replaced)-1] = joined
 	return replaced
 }
 
-// appendToolCallContent appends a tool_call_content_chunk. Plain text in
-// a content block joins the text before it, as in appendText.
 func (s *Session) appendToolCallContent(toolCall *ToolCall, content acp.ToolCallContent) []acp.ToolCallContent {
 	ref := EntityRef{Kind: KindToolCall, ID: string(toolCall.ID)}
 	wrapper, ok := content.(*acp.ToolCallContentBlock)
@@ -650,10 +539,6 @@ func (s *Session) appendToolCallContent(toolCall *ToolCall, content acp.ToolCall
 	return replaced
 }
 
-// boundOutput drops the oldest output bytes over the Store's bound. The
-// bytes before Output stay in the array until the next append moves it,
-// so the memory stays near twice the bound, and a snapshot never sees a
-// change: the bytes in its range do not change.
 func (s *Session) boundOutput(terminal *Terminal) {
 	if s.maxTerminalOutput <= 0 || len(terminal.Output) <= s.maxTerminalOutput {
 		return
@@ -663,8 +548,6 @@ func (s *Session) boundOutput(terminal *Terminal) {
 	terminal.DroppedOutput += int64(drop)
 }
 
-// appendNotice keeps notice within the Store's bound. As in boundOutput,
-// the dropped notices stay in the array until the next append moves it.
 func (s *Session) appendNotice(notice *acp.Notice) {
 	if s.maxNotices < 0 {
 		return
@@ -711,7 +594,7 @@ func (s *Session) applyToolCall(update *acp.ToolCallUpdate) {
 	}
 	patchValue(&toolCall.RawInput, update.RawInput)
 	patchValue(&toolCall.RawOutput, update.RawOutput)
-	// Copies: the caller may reuse the bytes of an update.
+
 	toolCall.RawInput = slices.Clone(toolCall.RawInput)
 	toolCall.RawOutput = slices.Clone(toolCall.RawOutput)
 	patchPointer(&toolCall.Capabilities, update.Capabilities)
@@ -737,7 +620,7 @@ func (s *Session) applyTerminal(update *acp.TerminalUpdate) {
 		terminal.Output = nil
 		terminal.DroppedOutput = 0
 	case update.Output.IsSet():
-		// An output snapshot replaces the bytes; it is not merged.
+
 		output, _ := update.Output.Get()
 		if data, err := base64.StdEncoding.DecodeString(output.Data); err == nil {
 			terminal.Output = data
@@ -774,13 +657,11 @@ func (s *Session) applySubagent(update *acp.SubagentUpdate) {
 		directories, _ := update.AdditionalDirectories.Get()
 		child.AdditionalDirectories = slices.Clone(directories)
 	}
-	// Capabilities are replaced whole. The Store applies the state to the
-	// child's own Session.
+
 	patchPointer(&child.Capabilities, update.Capabilities)
 	patchMeta(&child.Meta, update.Meta)
 }
 
-// discardState makes the session's state unconfirmed, without an outcome.
 func (s *Session) discardState() {
 	s.State = nil
 	s.Background = nil
@@ -788,12 +669,6 @@ func (s *Session) discardState() {
 	s.StateUnconfirmed = true
 }
 
-// stopBackground applies the end of the session's listed background work
-// after a successful session/close. Every listed tool call, and every tool
-// call that references a listed terminal, becomes cancelled unless it has
-// a final status. Every listed terminal without an exit status becomes
-// exited with no known exit status. Items that the Store has not seen are
-// not created.
 func (s *Session) stopBackground() {
 	listedTerminals := map[acp.TerminalID]bool{}
 	for _, item := range s.Background {
@@ -823,7 +698,6 @@ func (s *Session) stopBackground() {
 	}
 }
 
-// cancelToolCall marks a tool call cancelled unless it has a final status.
 func cancelToolCall(toolCall *ToolCall) {
 	switch toolCall.Status {
 	case acp.ToolCallStatusCompleted, acp.ToolCallStatusFailed, acp.ToolCallStatusCancelled:
@@ -832,9 +706,6 @@ func cancelToolCall(toolCall *ToolCall) {
 	toolCall.Status = acp.ToolCallStatusCancelled
 }
 
-// applyMirror applies a state that a subagent_update mirrors for this
-// session. A mirror without a background list keeps the list that the
-// session reported.
 func (s *Session) applyMirror(update acp.StateUpdate) {
 	background, reported := s.Background, s.BackgroundReported
 	s.applyState(update)
@@ -843,7 +714,6 @@ func (s *Session) applyMirror(update acp.StateUpdate) {
 	}
 }
 
-// backgroundOf returns the background list of a known state, or nil.
 func backgroundOf(update acp.StateUpdate) []acp.BackgroundWork {
 	switch update := update.(type) {
 	case *acp.IdleStateUpdate:
@@ -866,8 +736,7 @@ func (s *Session) applyState(update acp.StateUpdate) {
 	switch update := update.(type) {
 	case *acp.IdleStateUpdate:
 		background = update.Background
-		// Only a transition from active work ends work. A repeated idle is
-		// a snapshot, not another completion.
+
 		if wasActive {
 			s.Completions++
 			s.LastStopReason = update.StopReason
@@ -879,19 +748,15 @@ func (s *Session) applyState(update acp.StateUpdate) {
 	case *acp.UnknownStateUpdate:
 		background = update.Background
 	default:
-		// An unrecognized state is not idle; treat it as busy. Its
-		// background list is not known.
+
 		s.BackgroundReported = false
 		return
 	}
-	// A concrete list replaces the previous one; omitted or null means the
-	// list is not reported.
+
 	s.Background = slices.Clone(background)
 	s.BackgroundReported = background != nil
 }
 
-// clonePlan copies a plan, so that the Store does not share the entries,
-// metadata or raw JSON of the caller's update.
 func clonePlan(plan acp.PlanUpdateContent) acp.PlanUpdateContent {
 	switch plan := plan.(type) {
 	case *acp.PlanItems:
@@ -914,7 +779,6 @@ func clonePlan(plan acp.PlanUpdateContent) acp.PlanUpdateContent {
 	return plan
 }
 
-// cloneMeta copies metadata and the bytes of its values.
 func cloneMeta(meta acp.Meta) acp.Meta {
 	if meta == nil {
 		return nil
@@ -943,8 +807,6 @@ func planID(plan acp.PlanUpdateContent) acp.PlanID {
 	return ""
 }
 
-// patchValue applies a patch to a value: null clears it, a value replaces
-// it, absent leaves it.
 func patchValue[T any](target *T, patch acp.Patch[T]) {
 	switch {
 	case patch.IsNull():
@@ -955,7 +817,6 @@ func patchValue[T any](target *T, patch acp.Patch[T]) {
 	}
 }
 
-// patchPointer applies a patch to an optional struct.
 func patchPointer[T any](target **T, patch acp.Patch[T]) {
 	switch {
 	case patch.IsNull():
@@ -966,14 +827,12 @@ func patchPointer[T any](target **T, patch acp.Patch[T]) {
 	}
 }
 
-// patchMeta applies a `_meta` patch: null clears all keys; an object patches
-// one top-level key at a time, and a key set to null is removed.
 func patchMeta(target *acp.Meta, patch acp.Patch[acp.Meta]) {
 	switch {
 	case patch.IsNull():
 		*target = nil
 	case patch.IsSet():
-		// Copy before changing: a snapshot may share the old map.
+
 		patched := maps.Clone(*target)
 		meta, _ := patch.Get()
 		for key, value := range meta {
@@ -984,7 +843,7 @@ func patchMeta(target *acp.Meta, patch acp.Patch[acp.Meta]) {
 			if patched == nil {
 				patched = acp.Meta{}
 			}
-			// A copy: the caller may reuse the bytes of an update.
+
 			patched[key] = slices.Clone(value)
 		}
 		if len(patched) == 0 {
@@ -999,7 +858,6 @@ func itoa(value int) string {
 	return string(encoded)
 }
 
-// clone returns a copy that the Store does not change later.
 func (s *Session) clone() *Session {
 	copied := *s
 	copied.tails = nil
@@ -1015,9 +873,7 @@ func (s *Session) clone() *Session {
 	copied.Cursors = cloneMap(s.Cursors)
 	copied.PromptSuggestions = slices.Clone(s.PromptSuggestions)
 	copied.Children = cloneMap(s.Children)
-	// The Store appends chunks in place, after the length of every copy.
-	// Clipped, a copy never sees those appends, and an append to a copy
-	// does not write into the Store's array.
+
 	for _, messages := range []map[acp.MessageID]*Message{copied.UserMessages, copied.AgentMessages, copied.AgentThoughts, copied.SessionMessages} {
 		for _, message := range messages {
 			message.Content = slices.Clip(message.Content)
@@ -1045,9 +901,6 @@ func (s *Session) clone() *Session {
 	return &copied
 }
 
-// cloneMap copies a map of pointers and the values they point to. Slices
-// inside the values are shared. The Store changes them only after their
-// length (see clone) or replaces them.
 func cloneMap[K comparable, V any](source map[K]*V) map[K]*V {
 	copied := make(map[K]*V, len(source))
 	for key, value := range source {
@@ -1057,25 +910,9 @@ func cloneMap[K comparable, V any](source map[K]*V) map[K]*V {
 	return copied
 }
 
-// History returns the session's retained history as session updates, one
-// upsert per entity, in timeline order, for an Agent that replays it on
-// session/resume: child session announcements first, then messages, tool
-// calls, terminals, plans, compactions and unknown updates, each followed
-// by the cursors anchored to it that have capabilities. It leaves out
-// what the spec does not replay: state, usage, session info, prompt
-// suggestions, config options, commands, notices, and the capabilities
-// and state of children.
-// Every update carries its entity's whole content, so the replay sends no
-// chunks.
-//
-// The Client may hold values from earlier, so every field the Store holds
-// is sent, with null for a field that is unset. Metadata is a patch per
-// key: an entity with metadata is sent twice, first with `_meta: null` to
-// remove keys the Client may hold, then with its metadata.
 func (s *Session) History() []acp.SessionUpdate {
 	var history []acp.SessionUpdate
-	// add appends an update, after a reset of its metadata when it has
-	// some.
+
 	add := func(meta acp.Meta, reset, update acp.SessionUpdate) {
 		if len(meta) > 0 {
 			history = append(history, reset)
@@ -1137,7 +974,7 @@ func (s *Session) History() []acp.SessionUpdate {
 				Capabilities: nullablePointer(toolCall.Capabilities),
 				Meta:         metaPatch(toolCall.Meta),
 			}
-			// null clears rawInput and rawOutput too.
+
 			update.RawInput = acp.PatchNull[jsontext.Value]()
 			if toolCall.RawInput != nil {
 				update.RawInput = acp.PatchValue(toolCall.RawInput)
@@ -1176,15 +1013,12 @@ func (s *Session) History() []acp.SessionUpdate {
 				history = append(history, s.Unknown[index])
 			}
 		}
-		// The cursors anchored to the entity follow it.
+
 		history = append(history, cursors[ref]...)
 	}
 	return history
 }
 
-// cursorsByEntity returns the replay updates of the cursors that a method
-// accepts, by their entity, in cursor ID order. A cursor whose entity the
-// Store does not hold is left out: a Client could not place it.
 func (s *Session) cursorsByEntity() map[EntityRef][]acp.SessionUpdate {
 	updates := map[EntityRef][]acp.SessionUpdate{}
 	for _, cursorID := range slices.Sorted(maps.Keys(s.Cursors)) {
@@ -1200,7 +1034,7 @@ func (s *Session) cursorsByEntity() map[EntityRef][]acp.SessionUpdate {
 			Meta:         metaPatch(cursor.Meta),
 		}
 		if len(cursor.Meta) > 0 {
-			// The first update of a cursor carries its anchor.
+
 			updates[ref] = append(updates[ref], &acp.CursorUpdate{CursorID: cursor.ID, Anchor: acp.PatchValue(cursor.Anchor), Meta: acp.PatchNull[acp.Meta]()})
 		}
 		updates[ref] = append(updates[ref], update)
@@ -1208,7 +1042,6 @@ func (s *Session) cursorsByEntity() map[EntityRef][]acp.SessionUpdate {
 	return updates
 }
 
-// nullableString returns null for an unset value.
 func nullableString[T ~string](value T) acp.Patch[T] {
 	if value == "" {
 		return acp.PatchNull[T]()
@@ -1216,12 +1049,6 @@ func nullableString[T ~string](value T) acp.Patch[T] {
 	return acp.PatchValue(value)
 }
 
-// Current returns the session's current values that a resume sends again
-// after any replay, and that History leaves out: a session_info_update,
-// and a usage_update when usage was reported. The session info is a full
-// snapshot: a title or update time that is unset is null, so that it
-// clears a value the Client may hold. Metadata is reset first, as in
-// History.
 func (s *Session) Current() []acp.SessionUpdate {
 	var current []acp.SessionUpdate
 	info := &acp.SessionInfoUpdate{Title: nullableString(s.Title), UpdatedAt: nullableString(s.UpdatedAt)}
@@ -1241,7 +1068,6 @@ func (s *Session) Current() []acp.SessionUpdate {
 	return current
 }
 
-// nullablePointer returns null for nil.
 func nullablePointer[T any](value *T) acp.Patch[T] {
 	if value == nil {
 		return acp.PatchNull[T]()
@@ -1249,7 +1075,6 @@ func nullablePointer[T any](value *T) acp.Patch[T] {
 	return acp.PatchValue(*value)
 }
 
-// metaPatch returns null for no metadata.
 func metaPatch(meta acp.Meta) acp.Patch[acp.Meta] {
 	if len(meta) == 0 {
 		return acp.PatchNull[acp.Meta]()
@@ -1257,8 +1082,6 @@ func metaPatch(meta acp.Meta) acp.Patch[acp.Meta] {
 	return acp.PatchValue(meta)
 }
 
-// nonNil returns an empty slice for nil, so that a replayed entity sets its
-// content to [] rather than leaving content the Client may hold.
 func nonNil[T any](values []T) []T {
 	if values == nil {
 		return []T{}

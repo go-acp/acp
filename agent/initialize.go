@@ -9,9 +9,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// initialize answers initialize, following the version negotiation rules:
-// read protocolVersion first, select version 2 when the Client asks for 2
-// or later, and answer -32022 for earlier versions.
 func (c *agentConn) initialize(request *jsonrpc.Request, reply jsonrpc.Reply) {
 	c.mutex.Lock()
 	repeatedTooLate := c.otherRequest
@@ -28,7 +25,7 @@ func (c *agentConn) initialize(request *jsonrpc.Request, reply jsonrpc.Reply) {
 		return
 	}
 	var requested acp.ProtocolVersion
-	// Only an integer is valid. json would read null as zero.
+
 	if version.ProtocolVersion.Kind() != '0' || json.Unmarshal(version.ProtocolVersion, &requested) != nil {
 		_ = acprpc.ReplyWith(reply, nil, acp.InvalidParamsError("protocolVersion must be an integer from 0 to 65535"))
 		return
@@ -44,8 +41,7 @@ func (c *agentConn) initialize(request *jsonrpc.Request, reply jsonrpc.Reply) {
 			acprpc.InvalidParams(reply, err)
 			return
 		}
-		// The request was written for a newer version: ignore what does not
-		// parse under version 2.
+
 		params = &acp.InitializeRequest{ProtocolVersion: requested}
 	}
 	response := &acp.InitializeResponse{
@@ -54,9 +50,7 @@ func (c *agentConn) initialize(request *jsonrpc.Request, reply jsonrpc.Reply) {
 		Capabilities:    &c.options.Capabilities,
 		AuthMethods:     advertisedAuthMethods(c.options.AuthMethods, params.Capabilities),
 	}
-	// Queue the response under the lock, before initialized is set: a
-	// send that sees initialized is then written after the response, as
-	// the spec requires.
+
 	c.mutex.Lock()
 	_ = acprpc.ReplyWith(reply, response, nil)
 	c.initialized = true
@@ -64,9 +58,6 @@ func (c *agentConn) initialize(request *jsonrpc.Request, reply jsonrpc.Reply) {
 	c.mutex.Unlock()
 }
 
-// acceptsLogin reports whether methodId names a method advertised to this
-// Client whose type uses auth/login: an agent method, or a custom or
-// future type, which the Authenticator judges.
 func (c *agentConn) acceptsLogin(methodID acp.AuthMethodID) bool {
 	for _, method := range c.advertisedToClient() {
 		switch method := method.(type) {
@@ -83,8 +74,6 @@ func (c *agentConn) acceptsLogin(methodID acp.AuthMethodID) bool {
 	return false
 }
 
-// advertisedToClient returns the auth methods that the initialize
-// response advertised to this Client.
 func (c *agentConn) advertisedToClient() []acp.AuthMethod {
 	c.mutex.Lock()
 	var capabilities *acp.ClientCapabilities
@@ -95,8 +84,6 @@ func (c *agentConn) advertisedToClient() []acp.AuthMethod {
 	return advertisedAuthMethods(c.options.AuthMethods, capabilities)
 }
 
-// advertisedAuthMethods returns the methods to advertise to a Client. The
-// spec forbids terminal methods unless the Client has auth.terminal.
 func advertisedAuthMethods(methods []acp.AuthMethod, capabilities *acp.ClientCapabilities) []acp.AuthMethod {
 	if len(methods) == 0 || capabilities != nil && capabilities.Auth != nil && capabilities.Auth.Terminal != nil {
 		return methods

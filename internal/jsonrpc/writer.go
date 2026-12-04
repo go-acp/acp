@@ -6,28 +6,25 @@ import (
 	"time"
 )
 
-// writer writes queued messages from one goroutine, one WriteMessage call
-// per message. The queue has no fixed limit: callers that need backpressure wait
-// for their message to be written.
 type writer struct {
 	output Transport
 
 	mutex   sync.Mutex
 	queue   []queuedMessage
 	stopped bool
-	err     error         // the first write error; later writes fail with it
-	signal  chan struct{} // receives a value when the queue changes or stop is called
-	// drainExpired ends a drain that took too long.
+	err     error
+	signal  chan struct{}
+
 	drainExpired bool
-	// writing is set while a message is being written.
+
 	writing bool
-	idle    *sync.Cond    // broadcast when the queue becomes empty
-	done    chan struct{} // closed when run returns
+	idle    *sync.Cond
+	done    chan struct{}
 }
 
 type queuedMessage struct {
 	data    []byte
-	written func(error) // optional; called with the result of the write
+	written func(error)
 }
 
 func newWriter(output Transport) *writer {
@@ -40,8 +37,6 @@ func newWriter(output Transport) *writer {
 	return w
 }
 
-// enqueue adds a message. It returns false when the writer is stopped, in
-// which case written is not called.
 func (w *writer) enqueue(data []byte, written func(error)) bool {
 	w.mutex.Lock()
 	if w.stopped {
@@ -109,7 +104,6 @@ func (w *writer) run() {
 	}
 }
 
-// failQueued fails every queued message. The mutex must be held.
 func (w *writer) failQueued(err error) {
 	for _, message := range w.queue {
 		if message.written != nil {
@@ -119,8 +113,6 @@ func (w *writer) failQueued(err error) {
 	w.queue = nil
 }
 
-// drain waits until the queue is empty, the writer stopped, or the timeout
-// passed.
 func (w *writer) drain(timeout time.Duration) {
 	w.mutex.Lock()
 	w.drainExpired = false
@@ -139,9 +131,6 @@ func (w *writer) drain(timeout time.Duration) {
 	}
 }
 
-// requestStop tells the writer to stop after the current write. Queued
-// messages are dropped and their callers get an error. A write that is
-// blocked ends only when the transport is closed.
 func (w *writer) requestStop() {
 	w.mutex.Lock()
 	w.stopped = true
@@ -149,10 +138,6 @@ func (w *writer) requestStop() {
 	w.notify()
 }
 
-// join waits for the writer goroutine to return, for at most timeout. A
-// write to a transport whose Close does not interrupt it, such as a
-// blocking standard output, may never return; the goroutine is then left
-// behind, which is harmless in a process that exits.
 func (w *writer) join(timeout time.Duration) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()

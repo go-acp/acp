@@ -11,14 +11,8 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// ErrRequestCancelled is the response to a request that was cancelled.
 var ErrRequestCancelled = &acp.Error{Code: acp.ErrorCodeRequestCancelled, Message: "Request cancelled"}
 
-// ToRPCError converts a handler error to a JSON-RPC error object. An *Error
-// keeps its code, message and data. A bare ErrorCode keeps its code, with
-// the standard message. A context error means the request was cancelled.
-// Anything else is an internal error, whose text is not sent to the peer:
-// it can hold paths or other details of the implementation.
 func ToRPCError(err error) *jsonrpc.Error {
 	if acpError, ok := errors.AsType[*acp.Error](err); ok {
 		return &jsonrpc.Error{Code: int64(acpError.Code), Message: acpError.Message, Data: acpError.Data}
@@ -32,12 +26,6 @@ func ToRPCError(err error) *jsonrpc.Error {
 	return &jsonrpc.Error{Code: int64(acp.ErrorCodeInternalError), Message: "Internal error"}
 }
 
-// FromRPCError converts an error of the runtime to an error of this
-// package. A JSON-RPC error response becomes an *Error.
-//
-// ErrorCode is an int32. A code outside that range is not truncated, so
-// that it cannot alias a known code. It becomes ErrorCodeInternalError,
-// and the message keeps the original code.
 func FromRPCError(err error) error {
 	rpcError, ok := errors.AsType[*jsonrpc.Error](err)
 	if !ok {
@@ -53,8 +41,6 @@ func FromRPCError(err error) error {
 	return &acp.Error{Code: acp.ErrorCode(rpcError.Code), Message: rpcError.Message, Data: rpcError.Data}
 }
 
-// LogHandlerError logs an error of a handler that is not a protocol error
-// or a cancellation: its text is not sent to the peer.
 func LogHandlerError(logger *slog.Logger, err error) {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
@@ -68,8 +54,6 @@ func LogHandlerError(logger *slog.Logger, err error) {
 	logger.Warn("acp: handler failed; the peer gets -32603", slog.String("error", err.Error()))
 }
 
-// standardMessage returns the message that the spec and JSON-RPC use for
-// the code.
 func standardMessage(c acp.ErrorCode) string {
 	switch c {
 	case acp.ErrorCodeParseError:

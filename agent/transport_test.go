@@ -16,14 +16,12 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// channelTransport is a Transport that frames messages itself, as a
-// WebSocket transport does. A message may contain raw newlines.
 type channelTransport struct {
 	incoming  <-chan jsontext.Value
 	outgoing  chan<- jsontext.Value
 	closed    chan struct{}
-	closeOnce *sync.Once // shared by both ends
-	// readHook can replace the result of one ReadMessage.
+	closeOnce *sync.Once
+
 	readHook func(jsontext.Value) (jsontext.Value, error)
 }
 
@@ -50,7 +48,7 @@ func (t *channelTransport) ReadMessage() (jsontext.Value, error) {
 }
 
 func (t *channelTransport) WriteMessage(message jsontext.Value) error {
-	// Indent the message: framing by the transport allows raw newlines.
+
 	indented := jsontext.Value(append([]byte(nil), message...))
 	if err := indented.Indent(); err != nil {
 		return err
@@ -68,9 +66,6 @@ func (t *channelTransport) Close() error {
 	return nil
 }
 
-// A Transport that frames messages itself carries a whole session, also
-// with multi-line messages, and the connection answers a message that the
-// transport dropped as too large with -32600 and reads on.
 func TestMessageTransport(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newChannelTransports()
@@ -107,8 +102,7 @@ func TestMessageTransport(t *testing.T) {
 	if _, err := clientConn.Initialize(ctx, &acp.InitializeRequest{Info: acp.Implementation{Name: "c", Version: "1"}}); err != nil {
 		t.Fatal(err)
 	}
-	// The first session/new is dropped by the transport. The -32600 reply
-	// has a null id, so the call itself waits until its context ends.
+
 	shortCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	if _, err := clientConn.NewSession(shortCtx, &acp.NewSessionRequest{Cwd: "/w"}); !errors.Is(err, context.DeadlineExceeded) {
@@ -124,8 +118,6 @@ func TestMessageTransport(t *testing.T) {
 	}
 }
 
-// A stream transport drops a line over MaxMessageSize, and the connection
-// answers it with -32600.
 func TestStreamMaxMessageSize(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newPipeTransports()

@@ -17,9 +17,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// Regression tests for lifecycle, queue and handler problems found in earlier
-// reviews.
-
 func TestResumeAfterCloseOnSameConnection(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -70,9 +67,6 @@ func TestSecondCloseWaitsForTheFirst(t *testing.T) {
 	}
 }
 
-// TestClosePendingPermissionIsCancelled: session/close cancels the
-// session's pending permission request with $/cancel_request, even when
-// the Agent leaves its turn running.
 func TestClosePendingPermissionIsCancelled(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -117,8 +111,6 @@ func TestChildCannotSendAfterRootClose(t *testing.T) {
 	}
 }
 
-// committingAgent commits every prompt and inserts it only after the test
-// lets it, to test that session/close keeps committed prompts.
 type committingAgent struct {
 	*testAgent
 	calls chan *PromptCall
@@ -204,8 +196,6 @@ func TestCancelWithdrawsEveryHeldPrompt(t *testing.T) {
 	}
 }
 
-// newQueueFixture returns an Conn and a function that makes prompt
-// calls for one active session, with replies recorded.
 func newQueueFixture(t *testing.T) (func(key acp.IdempotencyKey) (*PromptCall, <-chan string), acp.SessionID) {
 	t.Helper()
 	conn := internals(New(nil, &Options{Info: acp.Implementation{Name: "a", Version: "1"}}))
@@ -268,7 +258,7 @@ func TestQueueInvalidArguments(t *testing.T) {
 	if err := prompt.Reject(nil); err == nil {
 		t.Fatal("Reject with a nil error succeeded")
 	}
-	// The prompt is still usable, and a retry with its key joins it.
+
 	retry, retryReplies := makeCall("k")
 	queue.Add(retry)
 	if err := prompt.Insert(context.Background(), "m1"); err != nil {
@@ -316,8 +306,6 @@ func TestSystemPromptWithoutCapability(t *testing.T) {
 	}
 }
 
-// TestRequestBeforeEndOfInputIsAnswered: a request in the input before its
-// end is handled, like `printf '<request>' | agent`.
 func TestRequestBeforeEndOfInputIsAnswered(t *testing.T) {
 	t.Parallel()
 	for range 50 {
@@ -328,7 +316,7 @@ func TestRequestBeforeEndOfInputIsAnswered(t *testing.T) {
 		go func() { served <- serveHandler(agent.conn, agent) }()
 		go func() {
 			_, _ = io.WriteString(clientTransport, initializeV2+"\n")
-			_ = clientTransport.closers[1].Close() // end the Agent's input
+			_ = clientTransport.closers[1].Close()
 		}()
 		output, err := io.ReadAll(clientTransport)
 		if err != nil {
@@ -367,7 +355,7 @@ func TestDeleteActiveSessionRunsCloseFlow(t *testing.T) {
 	if err := h.agent.conn.Session(sessionID).Update(ctx, &acp.RunningStateUpdate{}); !errors.Is(err, ErrSessionClosed) {
 		t.Fatalf("update after delete: got %v", err)
 	}
-	// The connection forgot the session's queue.
+
 	internals(h.agent.conn).queue.mutex.Lock()
 	_, kept := internals(h.agent.conn).queue.sessions[sessionID]
 	internals(h.agent.conn).queue.mutex.Unlock()
@@ -376,8 +364,6 @@ func TestDeleteActiveSessionRunsCloseFlow(t *testing.T) {
 	}
 }
 
-// TestResumeAfterCloseRunsInOrder: a resume sent right after a close of
-// the same session starts after the close ended.
 func TestResumeAfterCloseRunsInOrder(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -408,17 +394,16 @@ func TestResumeAfterCloseRunsInOrder(t *testing.T) {
 	if err := <-resumed; err != nil {
 		t.Fatal(err)
 	}
-	// The session is active after the resume.
+
 	if _, err := h.client.Prompt(ctx, textPrompt(sessionID, "hello")); err != nil {
 		t.Fatalf("prompt after the resume: %v", err)
 	}
 }
 
-// extensionAgent adds custom methods to the test agent.
 type extensionAgent struct {
 	*testAgent
 	notified chan string
-	// slowGate holds "_com.example/slow" until it is closed.
+
 	slowGate chan struct{}
 }
 
@@ -476,7 +461,6 @@ func TestExtensionMethods(t *testing.T) {
 	}
 }
 
-// elicitationClient answers form elicitations.
 type elicitationClient struct {
 	nopClientHandler
 	got chan *acp.CreateElicitationRequest
@@ -537,7 +521,7 @@ func TestFormElicitation(t *testing.T) {
 	if _, ok := request.RequestedSchema.Properties["name"].(*acp.StringPropertySchema); !ok || request.SessionID != session.SessionID {
 		t.Fatalf("request %+v", request)
 	}
-	// The Client did not advertise URL mode.
+
 	if _, err := out.CreateElicitation(ctx, &acp.CreateElicitationRequest{Mode: acp.ElicitationModeURL, Message: "Open", URL: "https://example.com", ElicitationID: "e1"}); !errors.Is(err, acp.ErrNotSupported) {
 		t.Fatalf("URL mode: got %v, want ErrNotSupported", err)
 	}
@@ -547,7 +531,7 @@ func TestCommitAfterCloseSweepFails(t *testing.T) {
 	t.Parallel()
 	makeCall, _ := newQueueFixture(t)
 	call, _ := makeCall("")
-	// The close sweep answers a pending call in one step.
+
 	if !call.state.CompareAndSwap(promptPending, promptAnswered) {
 		t.Fatal("sweep failed")
 	}
@@ -563,7 +547,6 @@ func TestCommitAfterCloseSweepFails(t *testing.T) {
 	}
 }
 
-// countingAgent counts CloseSession and DeleteSession calls.
 type countingAgent struct {
 	*testAgent
 	mutex   sync.Mutex
@@ -632,7 +615,7 @@ func TestCloseAndDeleteHandlerCalls(t *testing.T) {
 	if err := <-deleted; err != nil {
 		t.Fatal(err)
 	}
-	// A repeated close of the closed session does not call CloseSession.
+
 	if _, err := clientConn.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: session.SessionID}); err != nil {
 		t.Fatal(err)
 	}
@@ -685,9 +668,6 @@ func TestLenientRepairKeepsDestinationFields(t *testing.T) {
 	}
 }
 
-// TestQueueKeyOfAnsweredCall: when the SDK answered a call before Insert,
-// for example on session/close, Insert fails and does not record the key:
-// a retry is held as a new prompt.
 func TestQueueKeyOfAnsweredCall(t *testing.T) {
 	t.Parallel()
 	makeCall, sessionID := newQueueFixture(t)
@@ -712,7 +692,6 @@ func TestQueueKeyOfAnsweredCall(t *testing.T) {
 	}
 }
 
-// resultObserver records the results that a client.Observer sees.
 type resultObserver struct {
 	calls   chan any
 	results chan any
@@ -725,9 +704,6 @@ func (o *resultObserver) ObserveResult(_ string, _, result any, _ error) {
 	o.results <- result
 }
 
-// TestLateResultDoesNotWriteCallerValues: a response that arrives after
-// the caller stopped waiting goes to the observer, not into the caller's
-// result, and the observer does not share the caller's params.
 func TestLateResultDoesNotWriteCallerValues(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newPipeTransports()
@@ -777,7 +753,6 @@ func TestLateResultDoesNotWriteCallerValues(t *testing.T) {
 	}
 }
 
-// forgettingRecorder is a Recorder that implements Forgetter.
 type forgettingRecorder struct {
 	mutex     sync.Mutex
 	forgotten []acp.SessionID
@@ -791,9 +766,6 @@ func (r *forgettingRecorder) Forget(sessionID acp.SessionID) {
 	r.forgotten = append(r.forgotten, sessionID)
 }
 
-// Regression (API review 2026-12-02). Before the fix: the SDK forgets a
-// deleted session but does not tell the Recorder, so a *state.Store
-// recorder keeps the history of every deleted session.
 func TestDeleteForgetsRecordedSession(t *testing.T) {
 	t.Parallel()
 	recorder := new(forgettingRecorder)
@@ -812,9 +784,6 @@ func TestDeleteForgetsRecordedSession(t *testing.T) {
 	}
 }
 
-// Regression (API review 2026-12-02). Before the fix: Done is nil before
-// Serve, Close during Serve races with Serve, and Serve after Close starts
-// on a closed transport.
 func TestConnCloseAndDone(t *testing.T) {
 	t.Parallel()
 	t.Run("close during serve", func(t *testing.T) {
@@ -832,7 +801,7 @@ func TestConnCloseAndDone(t *testing.T) {
 		go func() { _ = agent.conn.Close() }()
 		select {
 		case err := <-served:
-			// Close can win the race with Serve.
+
 			if err != nil && !errors.Is(err, acp.ErrClosed) {
 				t.Errorf("Serve: %v", err)
 			}

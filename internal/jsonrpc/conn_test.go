@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-// testTimeout bounds waits that should finish at once. It is a failure
-// guard, not a synchronization method.
 const testTimeout = 10 * time.Second
 
 type pipeEnd struct {
@@ -39,7 +37,6 @@ func newLimitedStream(stream io.ReadWriteCloser, limit int) *Stream {
 	return framed
 }
 
-// newPipes returns two connected bidirectional pipe ends.
 func newPipes() (*pipeEnd, *pipeEnd) {
 	aToBReader, aToBWriter := io.Pipe()
 	bToAReader, bToAWriter := io.Pipe()
@@ -56,8 +53,6 @@ func newConn(t *testing.T, end *pipeEnd, handler Handler) *Conn {
 	return conn
 }
 
-// funcHandler adapts functions to Handler. Request runs its function in a
-// goroutine started with Conn.Go and replies with its result.
 type funcHandler struct {
 	conn         func() *Conn
 	notification func(ctx context.Context, request *Request)
@@ -135,7 +130,7 @@ func TestReentrantCall(t *testing.T) {
 	connB = newConn(t, endB, &funcHandler{
 		conn: func() *Conn { return connB },
 		request: func(ctx context.Context, request *Request) (jsontext.Value, *Error) {
-			// The handler of A's request calls A and waits for the answer.
+
 			result, err := connB.CallRaw(ctx, "echo", jsontext.Value(`{"inner":true}`))
 			if err != nil {
 				return nil, &Error{Code: CodeInternalError, Message: err.Error()}
@@ -152,9 +147,6 @@ func TestReentrantCall(t *testing.T) {
 	}
 }
 
-// TestResponseWaitsForEarlierNotifications checks the barrier: a call
-// returns only after the notifications received before its response were
-// handled.
 func TestResponseWaitsForEarlierNotifications(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
@@ -186,8 +178,6 @@ func TestResponseWaitsForEarlierNotifications(t *testing.T) {
 	}
 }
 
-// TestReceiveOrder checks that requests are admitted and notifications are
-// handled in receive order.
 func TestReceiveOrder(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
@@ -267,7 +257,7 @@ func TestCancelOutgoingCall(t *testing.T) {
 	case <-time.After(testTimeout):
 		t.Fatal("the handler context was not cancelled")
 	}
-	// The peer still answers, and Await returns its response.
+
 	_, err = call.Await(withTimeout(t))
 	var rpcError *Error
 	if !errors.As(err, &rpcError) || rpcError.Code != CodeRequestCancelled {
@@ -275,9 +265,6 @@ func TestCancelOutgoingCall(t *testing.T) {
 	}
 }
 
-// TestHandlerWaitingOnPeerReturnsAtEOF is a regression test for a deadlock
-// in other Go SDKs: a handler that waits for the peer must return when the
-// peer goes away.
 func TestHandlerWaitingOnPeerReturnsAtEOF(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
@@ -288,7 +275,7 @@ func TestHandlerWaitingOnPeerReturnsAtEOF(t *testing.T) {
 		conn: func() *Conn { return connA },
 		request: func(context.Context, *Request) (jsontext.Value, *Error) {
 			close(inHandler)
-			// Wait with a context that is never cancelled.
+
 			_, err := connA.CallRaw(context.Background(), "permission", nil)
 			handlerErr <- err
 			return nil, nil
@@ -363,8 +350,7 @@ func TestPendingCallsFailWhenPeerCloses(t *testing.T) {
 	if _, err := call.Await(withTimeout(t)); !errors.Is(err, ErrClosed) {
 		t.Fatalf("got %v, want ErrClosed", err)
 	}
-	// A request after the peer closed fails: at once, or when it is awaited,
-	// depending on whether the end of input was already seen.
+
 	after, err := connA.Request(withTimeout(t), "after", nil)
 	if err == nil {
 		_, err = after.Await(withTimeout(t))
@@ -384,7 +370,7 @@ func TestNotificationsBeforeEOFAreHandled(t *testing.T) {
 		notification: func(context.Context, *Request) { handled.Add(1) },
 	})
 	go func() {
-		// Write the messages and close at once, like a peer that exits.
+
 		for range 50 {
 			_, _ = io.WriteString(endB, `{"jsonrpc":"2.0","method":"update","params":{}}`+"\n")
 		}
@@ -398,7 +384,6 @@ func TestNotificationsBeforeEOFAreHandled(t *testing.T) {
 	}
 }
 
-// rawPeer is the other end of a connection, driven with raw lines.
 type rawPeer struct {
 	t       *testing.T
 	end     *pipeEnd
@@ -468,7 +453,7 @@ func TestInvalidMessages(t *testing.T) {
 			if got := peer.receive(); got != test.want {
 				t.Fatalf("\ngot:  %s\nwant: %s", got, test.want)
 			}
-			// The connection stays open after an invalid message.
+
 			peer.send(`{"jsonrpc":"2.0","id":99,"method":"after"}` + "\n")
 			if got := peer.receive(); !strings.Contains(got, `"id":99`) {
 				t.Fatalf("no answer after the invalid message: %s", got)
@@ -507,10 +492,10 @@ func TestRequestIDs(t *testing.T) {
 		},
 	})
 	conn = connection
-	// 1 and "1" are different IDs; both are in flight at the same time.
+
 	peer.send(`{"jsonrpc":"2.0","id":1,"method":"number"}` + "\n")
 	peer.send(`{"jsonrpc":"2.0","id":"1","method":"string"}` + "\n")
-	// A second request with an ID in flight is rejected.
+
 	peer.send(`{"jsonrpc":"2.0","id":1,"method":"duplicate"}` + "\n")
 	if got := peer.receive(); got != `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"Invalid request: request ID already in use"}}` {
 		t.Fatalf("got %s", got)
@@ -538,14 +523,14 @@ func TestCancelRequestFromPeer(t *testing.T) {
 		},
 	})
 	conn = connection
-	// Unknown IDs are ignored: no response.
+
 	peer.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":42}}` + "\n")
 	peer.send(`{"jsonrpc":"2.0","id":"r1","method":"slow"}` + "\n")
 	peer.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"r1"}}` + "\n")
 	if got := peer.receive(); got != `{"jsonrpc":"2.0","id":"r1","error":{"code":-32800,"message":"Request cancelled"}}` {
 		t.Fatalf("got %s", got)
 	}
-	// A cancel for the answered request is ignored too.
+
 	peer.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"r1"}}` + "\n")
 	peer.send(`{"jsonrpc":"2.0","id":5,"method":"slow"}` + "\n")
 	peer.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":5}}` + "\n")
@@ -587,8 +572,6 @@ func (h *replyCapture) Request(_ context.Context, _ *Request, reply Reply) {
 	h.replies <- reply
 }
 
-// TestConcurrentWritesAreFramed sends large notifications from many
-// goroutines and checks that every line is one valid message.
 func TestConcurrentWritesAreFramed(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
@@ -623,8 +606,6 @@ func TestConcurrentWritesAreFramed(t *testing.T) {
 	}
 }
 
-// blockingTransport blocks every Write until it is closed, like a pipe
-// whose reader stopped reading. Reads block until it is closed too.
 type blockingTransport struct {
 	writeStarted chan struct{}
 	closed       chan struct{}
@@ -650,8 +631,6 @@ func (b *blockingTransport) Close() error {
 	return nil
 }
 
-// TestCloseWithBlockedWrite is a regression test: Close must not wait for a
-// write that blocks because the peer does not read.
 func TestCloseWithBlockedWrite(t *testing.T) {
 	t.Parallel()
 	transport := &blockingTransport{writeStarted: make(chan struct{}, 1), closed: make(chan struct{})}
@@ -671,9 +650,6 @@ func TestCloseWithBlockedWrite(t *testing.T) {
 	}
 }
 
-// TestErrorResponseWithNullIDIsNotAnswered is a regression test: an error
-// response with id null must not get a response, or two peers answer each
-// other forever.
 func TestErrorResponseWithNullIDIsNotAnswered(t *testing.T) {
 	t.Parallel()
 	peer, _ := newRawPeer(t, nil)
@@ -689,7 +665,7 @@ func TestAwaitReportsWriteFailure(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
 	conn := newConn(t, endA, nil)
-	// Close the peer's reading side: writes fail.
+
 	_ = endB.closers[0].Close()
 	call, err := conn.Request(withTimeout(t), "m", nil)
 	if err != nil {
@@ -723,7 +699,6 @@ func TestConcurrentAwaitSeesWriteFailure(t *testing.T) {
 	}
 }
 
-// observedOutcomes records the outcomes that an onResponse function sees.
 type observedOutcomes struct {
 	outcomes chan error
 }
@@ -756,8 +731,6 @@ func (o *observedOutcomes) none(t *testing.T) {
 	}
 }
 
-// TestObservedCallSeesLateResponse: onResponse of an abandoned call sees
-// the response that arrives after the caller stopped waiting.
 func TestObservedCallSeesLateResponse(t *testing.T) {
 	t.Parallel()
 	peer, conn := newRawPeer(t, nil)
@@ -780,8 +753,6 @@ func TestObservedCallSeesLateResponse(t *testing.T) {
 	observed.none(t)
 }
 
-// TestObservedCallSeesEndOfInput: onResponse of an abandoned call sees the
-// end of the connection when no response arrives.
 func TestObservedCallSeesEndOfInput(t *testing.T) {
 	t.Parallel()
 	peer, conn := newRawPeer(t, nil)
@@ -799,7 +770,6 @@ func TestObservedCallSeesEndOfInput(t *testing.T) {
 	observed.none(t)
 }
 
-// TestObservedCallSeesWriteFailure: onResponse sees a failed write once.
 func TestObservedCallSeesWriteFailure(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
@@ -821,8 +791,6 @@ func TestObservedCallSeesWriteFailure(t *testing.T) {
 	observed.none(t)
 }
 
-// TestObservedCallSeesWriteFailureWithoutWaiter: onResponse sees a failed
-// write when nobody waits for the call and input is still open.
 func TestObservedCallSeesWriteFailureWithoutWaiter(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()

@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// A response with a usable ID completes its call: "error": null next to a
-// result is a success, and other invalid shapes fail the call with -32603.
 func TestResponseShapes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -66,7 +64,7 @@ func TestResponseShapes(t *testing.T) {
 			if !ok || rpcError.Code != test.wantCode {
 				t.Fatalf("got %v, want code %d", err, test.wantCode)
 			}
-			// The invalid response is not answered.
+
 			peer.send(`{"jsonrpc":"2.0","id":"next","method":"a"}` + "\n")
 			if got := peer.receive(); !strings.Contains(got, `"id":"next"`) {
 				t.Fatalf("got %s, want only the answer to the next request", got)
@@ -75,8 +73,6 @@ func TestResponseShapes(t *testing.T) {
 	}
 }
 
-// A duplicate top-level member gets -32600 with the ID, unless the ID
-// itself is duplicated. Duplicates inside params reach the handler.
 func TestDuplicateMemberNames(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -104,7 +100,7 @@ func TestDuplicateMemberNames(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var conn *Conn
-			// The handler returns the raw params as a string.
+
 			peer, connection := newRawPeer(t, &funcHandler{
 				conn: func() *Conn { return conn },
 				request: func(_ context.Context, request *Request) (jsontext.Value, *Error) {
@@ -120,7 +116,6 @@ func TestDuplicateMemberNames(t *testing.T) {
 	}
 }
 
-// Null params leave the params member out.
 func TestNullParamsAreOmitted(t *testing.T) {
 	t.Parallel()
 	peer, conn := newRawPeer(t, nil)

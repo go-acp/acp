@@ -13,23 +13,16 @@ import (
 	"time"
 )
 
-// Options configures a Conn.
 type Options struct {
-	// Handler handles incoming requests and notifications. It is required.
 	Handler Handler
-	// Logger receives protocol problems that have no other place to go,
-	// such as responses with an unknown ID. Nil discards them.
+
 	Logger *slog.Logger
-	// DrainTimeout bounds how long Wait waits for queued messages to be
-	// written. Zero means DefaultDrainTimeout.
+
 	DrainTimeout time.Duration
 }
 
-// DefaultDrainTimeout is the default Options.DrainTimeout.
 const DefaultDrainTimeout = 5 * time.Second
 
-// Conn is one JSON-RPC connection. Create it with New and start it with
-// Start.
 type Conn struct {
 	handler      Handler
 	logger       *slog.Logger
@@ -38,32 +31,26 @@ type Conn struct {
 
 	writer *writer
 
-	// ordered carries messages from the read goroutine to the ordered
-	// goroutine. It is unbuffered: the read goroutine waits while a handler
-	// runs, which gives backpressure to the peer.
 	ordered chan orderedItem
 
 	nextID atomic.Int64
 
 	mutex   sync.Mutex
 	pending map[ID]*Call
-	// abandoned are calls whose caller stopped waiting. The peer still
-	// answers them, and that answer is dropped without a warning.
+
 	abandoned map[ID]struct{}
 	incoming  map[ID]*incomingRequest
-	inputEnd  bool  // the read goroutine stopped
-	closing   bool  // Close was called
-	readErr   error // why the read goroutine stopped; nil for EOF or Close
+	inputEnd  bool
+	closing   bool
+	readErr   error
 
-	// connCtx is cancelled when the input ends or Close is called. Every
-	// incoming request context derives from it.
 	connCtx    context.Context
 	connCancel context.CancelFunc
 
-	inputDone chan struct{} // closed when the ordered goroutine handled the end of input
+	inputDone chan struct{}
 	handlers  sync.WaitGroup
 	loops     sync.WaitGroup
-	// failures are the goroutines that complete calls whose write failed.
+
 	failures  sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
@@ -85,7 +72,7 @@ type orderedItem struct {
 	call     *Call
 	result   jsontext.Value
 	rpcError *Error
-	// err is a local failure of call, such as a failed write.
+
 	err error
 }
 
@@ -94,14 +81,10 @@ type incomingRequest struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	answered atomic.Bool
-	// scoped are the calls made for this request with RequestFor. The
-	// reply cancels the pending ones before it is written. Guarded by the
-	// Conn's mutex.
+
 	scoped map[*Call]struct{}
 }
 
-// New creates a connection over transport. Call Start to start it. Close
-// and Wait close the transport.
 func New(transport Transport, options Options) *Conn {
 	if options.Handler == nil {
 		options.Handler = noHandler{}
@@ -131,43 +114,31 @@ func New(transport Transport, options Options) *Conn {
 	return conn
 }
 
-// Start starts the connection's goroutines. Call it once, after the
-// handler can use the connection.
 func (c *Conn) Start() {
 	c.loops.Go(c.readLoop)
 	c.loops.Go(c.orderedLoop)
 	c.loops.Go(c.writer.run)
 }
 
-// Go runs fn in a goroutine that Wait and Close wait for.
 func (c *Conn) Go(fn func()) {
 	c.handlers.Go(fn)
 }
 
-// InputDone returns a channel that is closed when the input has ended and
-// every message received before the end was handled.
 func (c *Conn) InputDone() <-chan struct{} {
 	return c.inputDone
 }
 
-// Context returns a context that is cancelled when the input ends or the
-// connection is closed.
 func (c *Conn) Context() context.Context {
 	return c.connCtx
 }
 
-// Wait waits until the input ends, then until the goroutines started with
-// Go return and the queued messages are written (for at most the drain
-// timeout), and then closes the connection and waits for its goroutines.
-// It returns the read error, or nil when the input ended cleanly or Close
-// was called. Do not call it from a handler.
 func (c *Conn) Wait() error {
 	<-c.inputDone
 	c.handlers.Wait()
 	c.writer.drain(c.drainTimeout)
 	closeErr := c.shutdown()
 	c.loops.Wait()
-	// Calls whose write failed are completed before Wait returns.
+
 	c.failures.Wait()
 	c.mutex.Lock()
 	readErr := c.readErr
@@ -178,10 +149,6 @@ func (c *Conn) Wait() error {
 	return closeErr
 }
 
-// Close closes the connection at once: queued messages that are not yet
-// written are dropped, pending calls fail with ErrClosed, and incoming
-// requests are cancelled. Close does not wait for handlers, so a handler
-// can call it. Use Wait to wait for the connection's goroutines.
 func (c *Conn) Close() error {
 	c.mutex.Lock()
 	c.closing = true
@@ -189,9 +156,6 @@ func (c *Conn) Close() error {
 	return c.shutdown()
 }
 
-// shutdown cancels the connection, stops the writer and closes the
-// transport, once. Closing the transport interrupts a Write that blocks on
-// a peer that does not read, and the read goroutine.
 func (c *Conn) shutdown() error {
 	c.closeOnce.Do(func() {
 		c.connCancel()
@@ -202,7 +166,6 @@ func (c *Conn) shutdown() error {
 	return c.closeErr
 }
 
-// Call is an outgoing request that waits for its response.
 type Call struct {
 	conn    *Conn
 	id      ID
@@ -212,17 +175,12 @@ type Call struct {
 	result  jsontext.Value
 	err     error
 
-	// writeDone is closed when the request was written or failed to be
-	// written; writeErr is set before it closes on failure.
 	writeDone chan struct{}
 	writeErr  error
-	// onResponse, when set, runs on the ordered goroutine with the outcome,
-	// before Await returns it.
+
 	onResponse func(result jsontext.Value, err error)
 }
 
-// complete records the outcome of the call and wakes its waiters. It runs
-// on the ordered goroutine.
 func (call *Call) complete(result jsontext.Value, err error) {
 	call.result, call.err = result, err
 	if call.onResponse != nil {
@@ -231,34 +189,18 @@ func (call *Call) complete(result jsontext.Value, err error) {
 	close(call.done)
 }
 
-// ID returns the request ID.
 func (call *Call) ID() ID {
 	return call.id
 }
 
-// Request queues a request and returns at once; the message is written in
-// queue order. params must be a JSON object, or nil or null to leave
-// params out.
-// Once Request returns a Call, the request may reach the peer, so the
-// caller handles its outcome with Await, Cancel and Abandon.
 func (c *Conn) Request(ctx context.Context, method string, params jsontext.Value) (*Call, error) {
 	return c.RequestObserved(ctx, method, params, nil)
 }
 
-// RequestObserved is Request with a function that runs on the ordered
-// goroutine with the outcome, in receive order with the notifications. It
-// must not block.
 func (c *Conn) RequestObserved(ctx context.Context, method string, params jsontext.Value, onResponse func(jsontext.Value, error)) (*Call, error) {
 	return c.request(ctx, method, params, onResponse, nil)
 }
 
-// RequestFor is Request for a call that belongs to the incoming request of
-// ctx, a context that the handler of that request received or derived
-// from it. The reply to the incoming request first sends $/cancel_request
-// for each of these calls that is still pending, so the peer sees the
-// cancellations before the reply. It fails with ErrNoIncomingRequest when
-// ctx has no incoming request, and with ErrRequestAnswered when that
-// request is already answered.
 func (c *Conn) RequestFor(ctx context.Context, method string, params jsontext.Value) (*Call, error) {
 	incoming, ok := ctx.Value(incomingKey{}).(*incomingRequest)
 	if !ok || incoming == nil {
@@ -302,10 +244,6 @@ func (c *Conn) request(ctx context.Context, method string, params jsontext.Value
 	return call, nil
 }
 
-// Await waits for the response. A JSON-RPC error response is returned as
-// an *Error. When ctx is done first, Await returns ctx.Err() and the call
-// stays pending: use Cancel to tell the peer. When the request cannot be
-// written, Await returns an error that matches ErrClosed.
 func (call *Call) Await(ctx context.Context) (jsontext.Value, error) {
 	if call.ordered || isOrdered(ctx) {
 		select {
@@ -321,12 +259,10 @@ func (call *Call) Await(ctx context.Context) (jsontext.Value, error) {
 			return call.result, call.err
 		case <-writeDone:
 			if call.writeErr != nil {
-				// recordWrite completes the call through the ordered
-				// goroutine.
+
 				return nil, call.writeErr
 			}
-			// Written: wait for the response only. Every waiter sees the
-			// closed channel, so none misses a write failure.
+
 			writeDone = nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -334,8 +270,6 @@ func (call *Call) Await(ctx context.Context) (jsontext.Value, error) {
 	}
 }
 
-// recordWrite is called by the writer with the result of the write. A
-// failed write completes the call, also when nobody waits for it.
 func (call *Call) recordWrite(err error) {
 	if err != nil {
 		call.writeErr = fmt.Errorf("jsonrpc: write: %w", errors.Join(ErrClosed, err))
@@ -344,14 +278,10 @@ func (call *Call) recordWrite(err error) {
 	close(call.writeDone)
 }
 
-// Done returns a channel that is closed when the response arrives or the
-// connection ends.
 func (call *Call) Done() <-chan struct{} {
 	return call.done
 }
 
-// Cancel sends $/cancel_request for the call without waiting. The call
-// stays pending until the peer answers; the peer must still answer.
 func (call *Call) Cancel() {
 	select {
 	case <-call.done:
@@ -365,9 +295,6 @@ func (call *Call) Cancel() {
 	call.conn.writer.enqueue(message, nil)
 }
 
-// Abandon removes the call from the pending calls. A response that arrives
-// later is ignored. A call with an onResponse function stays pending, so
-// that the function sees the late response or the end of the connection.
 func (call *Call) Abandon() {
 	if call.onResponse != nil {
 		return
@@ -381,9 +308,6 @@ func (call *Call) Abandon() {
 	}
 }
 
-// CallRaw sends a request and waits for its response. When ctx is done
-// first, it sends $/cancel_request, abandons the call, and returns
-// ctx.Err().
 func (c *Conn) CallRaw(ctx context.Context, method string, params jsontext.Value) (jsontext.Value, error) {
 	if isOrdered(ctx) {
 		return nil, ErrBlockingCall
@@ -400,8 +324,6 @@ func (c *Conn) CallRaw(ctx context.Context, method string, params jsontext.Value
 	return result, err
 }
 
-// Notify sends a notification. It waits until the message is written,
-// unless ctx belongs to an ordered handler, where it only queues it.
 func (c *Conn) Notify(ctx context.Context, method string, params jsontext.Value) error {
 	message, err := encodeNotification(method, params)
 	if err != nil {
@@ -410,10 +332,6 @@ func (c *Conn) Notify(ctx context.Context, method string, params jsontext.Value)
 	return c.send(ctx, message)
 }
 
-// NotifyQueued queues a notification and returns at once. The returned
-// function waits until the message is written. Messages are written in
-// the order they are queued, so a caller can order a notification before
-// a reply by queueing both under one lock.
 func (c *Conn) NotifyQueued(method string, params jsontext.Value) (func(context.Context) error, error) {
 	message, err := encodeNotification(method, params)
 	if err != nil {
@@ -442,9 +360,6 @@ func (c *Conn) NotifyQueued(method string, params jsontext.Value) (func(context.
 	}, nil
 }
 
-// send writes a message. From an ordered handler it only queues it: the
-// read goroutine is waiting for that handler, so waiting for the peer to
-// read could deadlock both sides.
 func (c *Conn) send(ctx context.Context, message []byte) error {
 	c.mutex.Lock()
 	closing := c.closing
@@ -463,7 +378,7 @@ func (c *Conn) send(ctx context.Context, message []byte) error {
 	select {
 	case err := <-written:
 		if err != nil {
-			// A connection that cannot be written is unusable.
+
 			return fmt.Errorf("jsonrpc: write: %w", errors.Join(ErrClosed, err))
 		}
 		return nil
@@ -472,10 +387,6 @@ func (c *Conn) send(ctx context.Context, message []byte) error {
 	}
 }
 
-// failWrite completes a call whose request was not written. The goroutine
-// that removes a call from the pending calls completes it, so it completes
-// once. The completion goes through the ordered goroutine, in order with
-// the other outcomes, or runs here when that goroutine has ended.
 func (c *Conn) failWrite(call *Call) {
 	c.mutex.Lock()
 	_, pending := c.pending[call.id]
@@ -524,9 +435,7 @@ func (c *Conn) handleLine(line []byte) {
 			c.replyError(problem.id, problem.code, problem.message)
 			return
 		}
-		// A response is never answered: two peers would answer each
-		// other's error responses forever. When its ID is usable, the
-		// call fails, so that the caller does not wait forever.
+
 		if problem.id.IsValid() {
 			c.completeCall(problem.id, nil, &Error{Code: CodeInternalError, Message: problem.message, invalidResponse: true})
 		}
@@ -544,9 +453,6 @@ func (c *Conn) handleLine(line []byte) {
 	}
 }
 
-// completeCall passes the outcome of the pending call with the given ID to
-// the ordered goroutine. A response for an unknown or abandoned call is
-// dropped.
 func (c *Conn) completeCall(id ID, result jsontext.Value, rpcError *Error) {
 	c.mutex.Lock()
 	call := c.pending[id]
@@ -565,8 +471,6 @@ func (c *Conn) completeCall(id ID, result jsontext.Value, rpcError *Error) {
 	c.ordered <- orderedItem{kind: orderedResponse, call: call, result: result, rpcError: rpcError}
 }
 
-// admit registers an incoming request so that $/cancel_request can find it
-// before the ordered goroutine reaches it.
 func (c *Conn) admit(request *Request) {
 	ctx, cancel := context.WithCancel(c.connCtx)
 	incoming := &incomingRequest{id: request.ID, cancel: cancel}
@@ -600,14 +504,12 @@ func (c *Conn) cancelIncoming(params jsontext.Value) {
 	c.mutex.Lock()
 	incoming := c.incoming[id]
 	c.mutex.Unlock()
-	// An unknown or answered ID is ignored, as the spec requires.
+
 	if incoming != nil {
 		incoming.cancel()
 	}
 }
 
-// endInput runs when the read goroutine stops. The ordered goroutine
-// handles every message received before the end, then the end itself.
 func (c *Conn) endInput() {
 	c.mutex.Lock()
 	c.inputEnd = true
@@ -627,9 +529,7 @@ func (c *Conn) orderedLoop() {
 			cancel()
 		case orderedRequest:
 			reply := c.replyFunc(item.request.ID, item.incoming)
-			// A request received before the end of input is still handled:
-			// the peer may read the answer after it closed its output. After
-			// Close, nobody reads it.
+
 			if c.isClosing() {
 				continue
 			}
@@ -643,8 +543,7 @@ func (c *Conn) orderedLoop() {
 				item.call.complete(item.result, nil)
 			}
 		case orderedEnd:
-			// Cancel incoming requests now, so that a handler that waits for
-			// the peer returns, and fail the calls that wait for a response.
+
 			c.connCancel()
 			c.failPending()
 			close(c.inputDone)
@@ -680,8 +579,7 @@ func (c *Conn) replyFunc(id ID, incoming *incomingRequest) Reply {
 		}
 		c.mutex.Lock()
 		delete(c.incoming, id)
-		// The calls made for this request are cancelled before the reply
-		// is queued, so the peer sees the cancellations first.
+
 		for call := range incoming.scoped {
 			call.Cancel()
 		}

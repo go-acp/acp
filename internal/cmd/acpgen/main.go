@@ -1,14 +1,3 @@
-// Command acpgen generates the Go protocol types of package acp from the
-// pinned ACP JSON schemas.
-//
-// The types come from the unstable schema (schema.unstable.json), which has
-// everything that the stable schema (schema.json) has and more. A type,
-// field, union variant, enum value or method that only the unstable schema
-// has gets an "Unstable:" paragraph in its doc comment.
-//
-// It is a generator for the ACP schema, not for JSON Schema in general. It
-// fails on any construct it does not know, so that a schema update cannot
-// silently produce wrong code.
 package main
 
 import (
@@ -92,8 +81,7 @@ func readVersion(path string) (string, error) {
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
-		// A release pin has a tag line, a pin of an upstream commit a ref
-		// line.
+
 		for _, prefix := range []string{"tag: ", "ref: "} {
 			if value, ok := strings.CutPrefix(scanner.Text(), prefix); ok {
 				return strings.TrimSpace(value), nil
@@ -103,8 +91,6 @@ func readVersion(path string) (string, error) {
 	return "", fmt.Errorf("%s: no tag or ref line", path)
 }
 
-// writeDebugOutput writes the unformatted output of a failed run to a
-// temporary file outside the repository, and prints its path.
 func writeDebugOutput(data []byte) error {
 	if len(data) == 0 {
 		return nil

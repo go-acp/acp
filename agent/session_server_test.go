@@ -14,23 +14,20 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// servingAgent implements SessionServer. Each prompt runs one turn that
-// echoes the prompt text. A prompt "block" waits until its turn is
-// cancelled; "fail" returns an error.
 type servingAgent struct {
 	conn     Conn
 	nextID   atomic.Int64
 	serving  atomic.Int64
 	finished chan acp.SessionID
-	// resume, when set, runs in ResumeSession in place of the default.
+
 	resume func(ctx context.Context, request *acp.ResumeSessionRequest) error
-	// failClose makes the next CloseSession fail.
+
 	failClose atomic.Bool
-	// afterInsert, when set, runs after each Insert, before RunTurn.
+
 	afterInsert func()
-	// beforeInsert, when set, runs before each Insert.
+
 	beforeInsert func(prompt *QueuedPrompt)
-	// closeHook, when set, runs in CloseSession.
+
 	closeHook func()
 }
 
@@ -153,7 +150,7 @@ func TestSessionServerTurns(t *testing.T) {
 			t.Fatalf("missing %q in %s", want, got)
 		}
 	}
-	// Every state update carries the background list once it is set.
+
 	for _, update := range updates {
 		switch update := update.(type) {
 		case *acp.RunningStateUpdate:
@@ -198,8 +195,6 @@ func TestSessionServerCancel(t *testing.T) {
 	}
 }
 
-// TestSessionServerClose: session/close cancels the running turn, and its
-// idle(cancelled) is sent before the close response. ServeSession returns.
 func TestSessionServerClose(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, recorder := newServingHarness(t)
@@ -215,7 +210,7 @@ func TestSessionServerClose(t *testing.T) {
 	if _, err := clientConn.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: session.SessionID}); err != nil {
 		t.Fatal(err)
 	}
-	// CloseSession returned after the updates before its response.
+
 	if got := describe(recorder.snapshot()); !strings.HasSuffix(got, "idle(cancelled)") {
 		t.Fatalf("the close response came before the final idle: %s", got)
 	}
@@ -224,7 +219,7 @@ func TestSessionServerClose(t *testing.T) {
 	case <-time.After(testTimeout):
 		t.Fatal("ServeSession did not return")
 	}
-	// Resume serves the session again.
+
 	if _, err := clientConn.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: session.SessionID, Cwd: "/w"}); err != nil {
 		t.Fatal(err)
 	}
@@ -234,16 +229,12 @@ func TestSessionServerClose(t *testing.T) {
 	recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return strings.Contains(describe(updates), "echo: again") })
 }
 
-// TestReplayHoldsLiveUpdates: a live update sent during a resume with
-// replay reaches the Client after replay_complete, not between the
-// historical updates.
 func TestReplayHoldsLiveUpdates(t *testing.T) {
 	t.Parallel()
 	_, clientConn, recorder := newServingHarness(t, func(serving *servingAgent) {
 		serving.resume = func(ctx context.Context, request *acp.ResumeSessionRequest) error {
 			session := serving.conn.Session(request.SessionID)
-			// A live update from other work: its context is not the
-			// handler's.
+
 			if err := session.Update(context.Background(), &acp.AgentMessageChunk{MessageID: "live", Content: acp.Text("live")}); err != nil {
 				return err
 			}
@@ -272,8 +263,6 @@ func TestReplayHoldsLiveUpdates(t *testing.T) {
 	}
 }
 
-// TestReplayAnnouncesEachChildOnce: a history that announces a child two
-// times gives one replay of that child, with one replay_complete.
 func TestReplayAnnouncesEachChildOnce(t *testing.T) {
 	t.Parallel()
 	_, clientConn, recorder := newServingHarness(t, func(serving *servingAgent) {
@@ -302,8 +291,6 @@ func TestReplayAnnouncesEachChildOnce(t *testing.T) {
 	}
 }
 
-// TestFailedCloseKeepsServing: when CloseSession fails, the session stays
-// active and its prompts are served again.
 func TestFailedCloseKeepsServing(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, recorder := newServingHarness(t)
@@ -322,8 +309,6 @@ func TestFailedCloseKeepsServing(t *testing.T) {
 	recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return strings.Contains(describe(updates), "echo: after") })
 }
 
-// TestFailedResumeClosesNewChildren: a child that a failed resume
-// announced cannot send updates after the failure.
 func TestFailedResumeClosesNewChildren(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newServingHarness(t, func(serving *servingAgent) {
@@ -350,8 +335,6 @@ func TestFailedResumeClosesNewChildren(t *testing.T) {
 	}
 }
 
-// TestCancelBeforeRunTurn: a session/cancel that arrives after the prompt
-// was inserted, and before its turn started, cancels that turn.
 func TestCancelBeforeRunTurn(t *testing.T) {
 	t.Parallel()
 	inserted := make(chan struct{})
@@ -374,7 +357,7 @@ func TestCancelBeforeRunTurn(t *testing.T) {
 	if err := clientConn.CancelSession(ctx, &acp.CancelSessionNotification{SessionID: session.SessionID}); err != nil {
 		t.Fatal(err)
 	}
-	// A round trip: the Agent handled the cancel before this answer.
+
 	if _, err := clientConn.ListSessions(ctx, &acp.ListSessionsRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -385,9 +368,6 @@ func TestCancelBeforeRunTurn(t *testing.T) {
 	}
 }
 
-// TestSyncStateReportsRequiresAction: during a turn that waits for the
-// Client, SyncState reports requires_action, and state updates from the
-// Agent get the background list.
 func TestSyncStateReportsRequiresAction(t *testing.T) {
 	t.Parallel()
 	_, clientConn, recorder := newServingHarness(t)
@@ -411,8 +391,6 @@ func TestSyncStateReportsRequiresAction(t *testing.T) {
 	}
 }
 
-// TestContextEndsAfterClose: the session's context stays ended after the
-// close, until a resume serves the session again.
 func TestContextEndsAfterClose(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newServingHarness(t)
@@ -439,9 +417,6 @@ func TestContextEndsAfterClose(t *testing.T) {
 	}
 }
 
-// TestCloseDuringResumeClosesResumedSession: a session/close that arrives
-// while a resume of the same session runs waits for the resume, then
-// closes the resumed session.
 func TestCloseDuringResumeClosesResumedSession(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{})
@@ -465,7 +440,7 @@ func TestCloseDuringResumeClosesResumedSession(t *testing.T) {
 		_, err := clientConn.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: "stored"})
 		closed <- err
 	}()
-	// The close waits for the resume.
+
 	waitUntil(t, func() bool {
 		internals(agent.conn).mutex.Lock()
 		defer internals(agent.conn).mutex.Unlock()
@@ -483,8 +458,6 @@ func TestCloseDuringResumeClosesResumedSession(t *testing.T) {
 	}
 }
 
-// TestRootCloseCancelsChildTurn: closing a root session cancels the turn
-// that runs in RunTurn for its child.
 func TestRootCloseCancelsChildTurn(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newServingHarness(t)
@@ -512,8 +485,7 @@ func TestRootCloseCancelsChildTurn(t *testing.T) {
 	}
 	select {
 	case err := <-turnErr:
-		// The child's final idle may come after the close, when its send
-		// fails.
+
 		if err != nil && !errors.Is(err, ErrSessionClosed) {
 			t.Fatal(err)
 		}
@@ -522,15 +494,12 @@ func TestRootCloseCancelsChildTurn(t *testing.T) {
 	}
 }
 
-// lookupAgent is a servingAgent that implements PromptKeyLookup.
 type lookupAgent struct{ *servingAgent }
 
 func (*lookupAgent) LookupPromptKey(_ context.Context, _ acp.SessionID, key acp.IdempotencyKey) (acp.MessageID, bool, error) {
 	return "earlier", key == "known", nil
 }
 
-// TestLookupPromptKey: PromptKeyLookup answers a prompt whose key an
-// earlier connection inserted, without a new turn.
 func TestLookupPromptKey(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newPipeTransports()
@@ -566,7 +535,6 @@ func TestLookupPromptKey(t *testing.T) {
 	}
 }
 
-// historyRecorder is a HistorySource with fixed histories.
 type historyRecorder map[acp.SessionID][]acp.SessionUpdate
 
 func (historyRecorder) Apply(acp.SessionID, acp.SessionUpdate) {}
@@ -575,9 +543,6 @@ func (h historyRecorder) History(sessionID acp.SessionID) []acp.SessionUpdate {
 	return h[sessionID]
 }
 
-// TestReplayFiltersAndStopsCycles: Replay leaves out past values, and a
-// child history that announces its parent does not replay the parent
-// again.
 func TestReplayFiltersAndStopsCycles(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newPipeTransports()
@@ -613,8 +578,7 @@ func TestReplayFiltersAndStopsCycles(t *testing.T) {
 	if _, err := clientConn.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: "stored", Cwd: "/w", ReplayFrom: &acp.ReplayFromStart{}}); err != nil {
 		t.Fatal(err)
 	}
-	// The stored history of child announces stored, its own parent: the
-	// SDK leaves that announcement out, as the spec forbids cycles.
+
 	want := "*acp.SubagentUpdate *acp.ReplayComplete *acp.ReplayComplete"
 	if got := describe(recorder.snapshot()); !strings.HasPrefix(got, want) {
 		t.Fatalf("got %s, want prefix %s", got, want)

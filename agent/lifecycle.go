@@ -10,17 +10,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// The lifecycle requests of one session (session/resume, session/close,
-// session/delete, and the unstable session/archive and session/unarchive)
-// run one at a time, in receive order: a request that arrives while
-// another one runs waits in afterSettle. A request that does not answer at
-// once starts with a synchronous step, under the connection's lock, that
-// marks the session busy, and ends with settle,
-// which clears busy and starts the next waiting request. Only the running
-// request clears busy, so a later request cannot start before it ends.
-
-// startOrDefer runs start now, or queues it when another lifecycle request
-// of the session runs or waits. It runs on the ordered goroutine.
 func (c *agentConn) startOrDefer(sessionID acp.SessionID, start func()) {
 	c.mutex.Lock()
 	if record := c.sessions[sessionID]; record != nil && record.waitsLocked() {
@@ -32,14 +21,10 @@ func (c *agentConn) startOrDefer(sessionID acp.SessionID, start func()) {
 	start()
 }
 
-// waitsLocked reports whether a new lifecycle request must wait.
 func (r *sessionRecord) waitsLocked() bool {
 	return r.busy || r.draining || len(r.afterSettle) > 0
 }
 
-// joinClose adds a session/close that arrives while the session is
-// closing, with nothing else waiting, to that close: it gets the outcome
-// of the first one, not an early success.
 func (c *agentConn) joinClose(sessionID acp.SessionID, reply jsonrpc.Reply) bool {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -51,9 +36,6 @@ func (c *agentConn) joinClose(sessionID acp.SessionID, reply jsonrpc.Reply) bool
 	return true
 }
 
-// settle ends a lifecycle request: it clears busy and starts the waiting
-// requests one at a time, until one of them keeps the session busy or
-// closing.
 func (c *agentConn) settle(sessionID acp.SessionID) {
 	c.mutex.Lock()
 	record := c.sessions[sessionID]
@@ -69,7 +51,7 @@ func (c *agentConn) settle(sessionID acp.SessionID) {
 	record.draining = true
 	for {
 		if record.busy || len(record.afterSettle) == 0 {
-			// The request that runs now calls settle when it ends.
+
 			record.draining = false
 			c.dropCreatedLocked(sessionID, record)
 			c.mutex.Unlock()
@@ -83,15 +65,12 @@ func (c *agentConn) settle(sessionID acp.SessionID) {
 	}
 }
 
-// dropCreatedLocked removes a record that a request for an unknown session
-// made, when nothing runs or waits and the session is closed.
 func (c *agentConn) dropCreatedLocked(sessionID acp.SessionID, record *sessionRecord) {
 	if record.created && !record.busy && !record.draining && len(record.afterSettle) == 0 && record.state == sessionClosed {
 		delete(c.sessions, sessionID)
 	}
 }
 
-// resumeSession runs session/resume.
 func (c *agentConn) resumeSession(ctx context.Context, params *acp.ResumeSessionRequest, reply jsonrpc.Reply) {
 	replay := params.ReplayFrom != nil
 	rollback := c.beginResume(params.SessionID, replay)
@@ -106,14 +85,11 @@ func (c *agentConn) resumeSession(ctx context.Context, params *acp.ResumeSession
 			rollback()
 			acprpc.LogHandlerError(c.Logger, err)
 			_ = acprpc.ReplyWith(reply, nil, err)
-			// The error response comes first: for a session that stays
-			// active, held live updates do not enter the replay.
+
 			c.releaseReplayHold(params.SessionID)
 			return
 		}
-		// What is still held is sent before the response, also when the
-		// handler sent no replay_complete, and each child announced
-		// during the request gets its marker after its announcement.
+
 		if replay {
 			if err := c.finishReplay(handlerCtx, params.SessionID); err != nil {
 				acprpc.LogHandlerError(c.Logger, err)
@@ -131,11 +107,6 @@ func (c *agentConn) resumeSession(ctx context.Context, params *acp.ResumeSession
 	})
 }
 
-// beginResume marks a session busy while a session/resume runs, and lets a
-// closed or unknown session, and its children, send the replay and the
-// state snapshot. With replay, it holds the live updates of the session
-// and its children. It returns a function that restores the earlier state
-// when the resume fails.
 func (c *agentConn) beginResume(sessionID acp.SessionID, replay bool) func() {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -145,7 +116,7 @@ func (c *agentConn) beginResume(sessionID acp.SessionID, replay bool) func() {
 		c.sessions[sessionID] = record
 	}
 	record.busy = true
-	// The Client discards the capabilities of the children on resume.
+
 	for _, child := range c.children {
 		if child.root == sessionID {
 			child.cancel = false
@@ -175,8 +146,7 @@ func (c *agentConn) beginResume(sessionID acp.SessionID, replay bool) func() {
 		for _, childID := range children {
 			c.closedChildren[childID] = sessionID
 		}
-		// Children announced during the failed resume end too, also those
-		// whose announcement is still held.
+
 		for childID, child := range c.children {
 			if child.root == sessionID {
 				delete(c.children, childID)
@@ -192,9 +162,6 @@ func (c *agentConn) beginResume(sessionID acp.SessionID, replay bool) func() {
 	}
 }
 
-// holdReplayLocked starts a replay of a root session: the live updates of
-// the root and of its known children wait until their replay_complete.
-// The mutex must be held.
 func (c *agentConn) holdReplayLocked(rootID acp.SessionID) {
 	c.releaseReplayHoldLocked(rootID)
 	c.addReplayMemberLocked(rootID, rootID)
@@ -209,8 +176,7 @@ func (c *agentConn) holdReplayLocked(rootID acp.SessionID) {
 			known = append(known, childID)
 		}
 	}
-	// Parents before children: a release sends a parent's held
-	// announcements before the updates of its children.
+
 	depth := func(sessionID acp.SessionID) int {
 		count := 0
 		for parent, ok := c.parents[sessionID]; ok && parent != rootID && count < len(c.parents); parent, ok = c.parents[parent] {
@@ -226,9 +192,6 @@ func (c *agentConn) holdReplayLocked(rootID acp.SessionID) {
 	}
 }
 
-// addReplayMemberLocked adds a session to the replay of a root and holds
-// its live updates. A session that takes part in a replay already is left
-// as it is. The mutex must be held.
 func (c *agentConn) addReplayMemberLocked(rootID, sessionID acp.SessionID) {
 	if _, member := c.replayOf[sessionID]; member {
 		return
@@ -238,10 +201,6 @@ func (c *agentConn) addReplayMemberLocked(rootID, sessionID acp.SessionID) {
 	c.sessionLocked(sessionID).holdLocked()
 }
 
-// markAnnouncedChildren sends replay_complete for each child whose
-// announcement was written during the replay of a root session and that
-// has no marker yet. A marker releases the child's held updates, which can
-// announce more children, so it repeats until none is left.
 func (c *agentConn) markAnnouncedChildren(ctx context.Context, rootID acp.SessionID) error {
 	for {
 		c.mutex.Lock()
@@ -263,9 +222,6 @@ func (c *agentConn) markAnnouncedChildren(ctx context.Context, rootID acp.Sessio
 	}
 }
 
-// finishReplay ends the replay of a successful resume: it releases the
-// members that still hold, in order, and after each release sends the
-// markers of the children whose announcement that release wrote.
 func (c *agentConn) finishReplay(ctx context.Context, rootID acp.SessionID) error {
 	for {
 		if err := c.markAnnouncedChildren(ctx, rootID); err != nil {
@@ -288,9 +244,6 @@ func (c *agentConn) finishReplay(ctx context.Context, rootID acp.SessionID) erro
 	}
 }
 
-// releaseReplayHold ends the replay of a root session: what its members
-// still hold is sent, the root's first, then each child's in announcement
-// order.
 func (c *agentConn) releaseReplayHold(rootID acp.SessionID) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -310,8 +263,6 @@ func (c *agentConn) releaseReplayHoldLocked(rootID acp.SessionID) {
 	}
 }
 
-// activate makes a new or resumed session active, and reports whether it
-// did. A session that is already active stays as it is.
 func (c *agentConn) activate(sessionID acp.SessionID) bool {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -326,26 +277,15 @@ func (c *agentConn) activate(sessionID acp.SessionID) bool {
 	return true
 }
 
-// closeKind is the request that closeFlow runs.
 type closeKind uint8
 
 const (
 	closeSession closeKind = iota
 	deleteSession
-	// archiveSession is the unstable session/archive.
+
 	archiveSession
 )
 
-// closeFlow runs session/close, session/delete or session/archive. For an
-// active session, the session stops taking prompts, its turns and those of
-// its children are cancelled, the handler (CloseSession, DeleteSession or
-// ArchiveSession) stops its work, and then, under one lock, the SDK
-// cancels the session's pending requests, answers the prompts the Agent
-// left, and queues the response. No session message can be queued after
-// it. For a session that is not active, close answers success without the
-// handler (closing is idempotent), and delete and archive run their
-// handler alone (they must still delete or archive). Only a delete makes
-// the SDK forget the session.
 func (c *agentConn) closeFlow(ctx context.Context, sessionID acp.SessionID, reply jsonrpc.Reply, kind closeKind, handler func(context.Context) (any, error)) {
 	c.mutex.Lock()
 	record := c.sessions[sessionID]
@@ -378,16 +318,14 @@ func (c *agentConn) closeFlow(ctx context.Context, sessionID acp.SessionID, repl
 	c.RPC.Go(func() {
 		defer c.settle(sessionID)
 		handlerCtx := jsonrpc.WithoutOrdered(ctx)
-		// The turns of the children are cancelled first: the root's
-		// ServeSession may wait for them. Then the root's turn ends, with
-		// its final updates.
+
 		for _, childID := range c.childrenOf(sessionID) {
 			c.session(childID).cancelTurn()
 		}
 		c.stopServing(sessionID)
 		response, err := handler(handlerCtx)
 		if err != nil {
-			// The session stays active: serve it again.
+
 			if launch := c.prepareServing(sessionID); launch != nil {
 				launch()
 			}
@@ -405,9 +343,7 @@ func (c *agentConn) closeFlow(ctx context.Context, sessionID acp.SessionID, repl
 		}
 		c.finishCloseLocked(sessionID, record)
 		c.mutex.Unlock()
-		// The session is closed, so nothing more is sent for it. A delete
-		// forgets it before the response, so that a Client that reads the
-		// response sees the recorder without it.
+
 		if kind == deleteSession {
 			c.forgetSession(sessionID)
 		}
@@ -417,9 +353,6 @@ func (c *agentConn) closeFlow(ctx context.Context, sessionID acp.SessionID, repl
 	})
 }
 
-// forgetSession drops what the connection keeps for a deleted session: its
-// handle and its prompt queue, with the idempotency keys. A Recorder that
-// implements Forgetter forgets the session too.
 func (c *agentConn) forgetSession(sessionID acp.SessionID) {
 	c.queue.Forget(sessionID)
 	c.mutex.Lock()
@@ -430,7 +363,6 @@ func (c *agentConn) forgetSession(sessionID acp.SessionID) {
 	}
 }
 
-// childrenOf returns the announced children of a root session.
 func (c *agentConn) childrenOf(rootID acp.SessionID) []acp.SessionID {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -443,18 +375,14 @@ func (c *agentConn) childrenOf(rootID acp.SessionID) []acp.SessionID {
 	return children
 }
 
-// finishCloseLocked marks a session closed after its handler returned. The
-// mutex must be held, and the close response is queued after it.
 func (c *agentConn) finishCloseLocked(sessionID acp.SessionID, record *sessionRecord) {
 	record.state = sessionClosed
-	// The session's pending requests, and those of its children, are
-	// cancelled before the response, as the spec requires.
+
 	closing := []acp.SessionID{sessionID}
 	for childID, child := range c.children {
 		if child.root == sessionID {
 			closing = append(closing, childID)
-			// The child can no longer be named, and the Agent can no longer
-			// send for it.
+
 			delete(c.children, childID)
 			c.closedChildren[childID] = sessionID
 		}
@@ -464,7 +392,7 @@ func (c *agentConn) finishCloseLocked(sessionID acp.SessionID, record *sessionRe
 			call.Cancel()
 		}
 	}
-	// The URL elicitations of the closed sessions end with them.
+
 	closingSet := make(map[acp.SessionID]struct{}, len(closing))
 	for _, closingID := range closing {
 		closingSet[closingID] = struct{}{}
@@ -475,9 +403,7 @@ func (c *agentConn) finishCloseLocked(sessionID acp.SessionID, record *sessionRe
 		}
 	}
 	for call := range record.prompts {
-		// A committed prompt is being inserted: the Agent answers it with its
-		// messageId, which may follow the close response. Only a pending call
-		// is answered here, in one step that Commit cannot race with.
+
 		if call.state.CompareAndSwap(promptPending, promptAnswered) {
 			delete(record.prompts, call)
 			_ = acprpc.ReplyWith(call.reply, nil, acprpc.ErrRequestCancelled)
@@ -485,10 +411,6 @@ func (c *agentConn) finishCloseLocked(sessionID acp.SessionID, record *sessionRe
 	}
 }
 
-// runInOrder runs a request that waits for the other lifecycle requests of
-// the session, as they wait for it, but does not change the session's
-// state: the unstable session/unarchive. The session does not have to be
-// active.
 func (c *agentConn) runInOrder(ctx context.Context, sessionID acp.SessionID, reply jsonrpc.Reply, handler func(context.Context) (any, error)) {
 	c.startOrDefer(sessionID, func() {
 		c.mutex.Lock()

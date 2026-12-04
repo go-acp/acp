@@ -9,9 +9,6 @@ import (
 	"github.com/go-acp/acp"
 )
 
-// CheckPermissionRequest checks the rules of the spec that the generated
-// types cannot express: at least one option, unique option IDs, and an
-// absolute cwd for a command subject.
 func CheckPermissionRequest(request *acp.RequestPermissionRequest) error {
 	if len(request.Options) == 0 {
 		return acp.InvalidParamsError("options must have at least one option")
@@ -29,8 +26,6 @@ func CheckPermissionRequest(request *acp.RequestPermissionRequest) error {
 	return nil
 }
 
-// CheckElicitationScope checks that a received elicitation has exactly one
-// of sessionId and requestId, and no toolCallId with requestId.
 func CheckElicitationScope(request *acp.CreateElicitationRequest) error {
 	hasSession, hasRequest := request.SessionID != "", !request.RequestID.IsZero()
 	switch {
@@ -42,10 +37,6 @@ func CheckElicitationScope(request *acp.CreateElicitationRequest) error {
 	return nil
 }
 
-// CheckElicitationForm rejects forms that no Client can render, as the
-// spec lists them: a required entry with no matching property, and a
-// string property that sets both enum and oneOf. Other checks stay with
-// the handler, because a Client can support custom property types.
 func CheckElicitationForm(schema *acp.ElicitationSchema) error {
 	if schema == nil {
 		return nil
@@ -64,8 +55,6 @@ func CheckElicitationForm(schema *acp.ElicitationSchema) error {
 	return nil
 }
 
-// HasNonNullMember reports whether the JSON object raw has the member name
-// with a value other than null.
 func HasNonNullMember(raw jsontext.Value, name string) bool {
 	found := false
 	_ = eachMember(raw, func(memberName string, value jsontext.Value) error {
@@ -77,7 +66,6 @@ func HasNonNullMember(raw jsontext.Value, name string) bool {
 	return found
 }
 
-// eachMember calls fn for each member of the JSON object raw, in order.
 func eachMember(raw jsontext.Value, fn func(name string, value jsontext.Value) error) error {
 	decoder := jsontext.NewDecoder(bytes.NewReader(raw))
 	token, err := decoder.ReadToken()

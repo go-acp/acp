@@ -1,9 +1,5 @@
 package state
 
-// Edge cases of the reducer for tool calls, terminals, plans, commands and
-// permission subjects, from the v2 spec pages tool-calls.mdx,
-// agent-plan.mdx and slash-commands.mdx.
-
 import (
 	"bufio"
 	"context"
@@ -22,12 +18,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// tool-calls.mdx: "A `tool_call_content_chunk` appends its `content` item
-// to the current tool-call content. A later `tool_call_update` with
-// `content` replaces all content currently stored for that tool call,
-// including content accumulated from earlier chunks. Later chunks append
-// to that replacement content. A `tool_call_update` with `content: []` or
-// `content: null` clears the tool-call content."
 func TestToolCallContentChunkAndReplace(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -39,10 +29,10 @@ func TestToolCallContentChunkAndReplace(t *testing.T) {
 		want   string
 	}{
 		{chunk("A"), "A"},
-		// Plain text chunks join into one block.
+
 		{chunk("B"), "AB"},
 		{`{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"in_progress"}`, "AB"},
-		// Text from an upsert stays its own block.
+
 		{`{"sessionUpdate":"tool_call_update","toolCallId":"c","content":[{"type":"content","content":{"type":"text","text":"C"}}]}`, "C"},
 		{chunk("D"), "C,D"},
 		{`{"sessionUpdate":"tool_call_update","toolCallId":"c","content":null}`, ""},
@@ -66,10 +56,6 @@ func TestToolCallContentChunkAndReplace(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: "`rawInput` and `rawOutput` follow the same patch rule,
-// even though `null` is also a valid arbitrary JSON value: omission leaves
-// the stored value unchanged, `null` clears it, and any non-null JSON value
-// replaces it." Falsy scalars are values, and History keeps them.
 func TestToolCallRawValuePatches(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -105,8 +91,6 @@ func TestToolCallRawValuePatches(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: "`content` and `locations` are replaced as whole arrays.
-// Send `[]` or `null` to clear them."
 func TestToolCallLocationsReplace(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -128,9 +112,6 @@ func TestToolCallLocationsReplace(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: "A `tool_call_content_chunk`'s `_meta`, when present, is
-// chunk-scoped." and for terminal_output_chunk: "Optional nullable `_meta`
-// is chunk-scoped."
 func TestChunkMetaIsChunkScoped(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -147,16 +128,11 @@ func TestChunkMetaIsChunkScoped(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx, terminals: a first-seen chunk "creates the terminal with
-// unknown fields and empty output, then appends to it"; "omission leaves the
-// previous value unchanged, `null` clears it, and a concrete value replaces
-// it"; Clients "decode each chunk separately and append the decoded bytes";
-// "Clients still append output that arrives after" a concrete exitStatus.
 func TestTerminalPatchSemantics(t *testing.T) {
 	t.Parallel()
 	var store Store
 	encode := base64.StdEncoding.EncodeToString
-	euro := []byte("€") // three bytes, split across two chunks
+	euro := []byte("€")
 	session := apply(t, &store,
 		`{"sessionUpdate":"terminal_output_chunk","terminalId":"t","data":"`+encode(euro[:1])+`"}`,
 		`{"sessionUpdate":"terminal_output_chunk","terminalId":"t","data":"`+encode(euro[1:])+`"}`,
@@ -191,9 +167,6 @@ func TestTerminalPatchSemantics(t *testing.T) {
 	}
 }
 
-// agent-plan.mdx: "Each `plan_update` replaces the whole plan with that
-// `planId`", "An empty `entries` array empties the plan.", "Clients **MUST**
-// ignore `plan_removed` for a `planId` they don't know."
 func TestPlanReplaceAndRemove(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -226,10 +199,6 @@ func TestPlanReplaceAndRemove(t *testing.T) {
 	}
 }
 
-// slash-commands.mdx: "The notification's `availableCommands` array is the
-// complete replacement list, not a delta. An empty array clears all
-// advertised commands." and "Clients that don't understand a command type
-// **SHOULD** preserve it when storing".
 func TestAvailableCommandsReplaceAndPreserveUnknown(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -259,16 +228,6 @@ func TestAvailableCommandsReplaceAndPreserveUnknown(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the Store keeps the caller's slices for available_commands_update and
-// config_option_update, so a later change by the caller (for example a
-// client.Handler that sees the same notification after the observer) changes
-// the stored state. applySetup copies the lists of setup responses for this
-// reason ("Copies: the caller of the request gets the same lists."), but
-// apply does not.
-//
-// slash-commands.mdx: "The notification's `availableCommands` array is the
-// complete replacement list" -- the stored list must be the list received,
-// not a view of a buffer someone else owns.
 func TestListUpdatesAreNotAliased(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -276,7 +235,7 @@ func TestListUpdatesAreNotAliased(t *testing.T) {
 	options := []acp.SessionConfigOption{acp.BooleanConfigOption("brave", "Brave", true)}
 	store.Apply(sessionID, &acp.AvailableCommandsUpdate{AvailableCommands: commands})
 	store.Apply(sessionID, &acp.ConfigOptionUpdate{ConfigOptions: options})
-	// The caller reuses its buffers.
+
 	commands[0] = &acp.Command{Name: "changed", Description: "d"}
 	options[0] = acp.BooleanConfigOption("changed", "Changed", false)
 	session := store.Session(sessionID)
@@ -288,9 +247,6 @@ func TestListUpdatesAreNotAliased(t *testing.T) {
 	}
 }
 
-// TestEntityUpdatesAreNotAliased: the Store copies the slices, maps and
-// bytes of plan, compaction and tool call updates, so that a caller that
-// reuses its buffers does not change the stored state.
 func TestEntityUpdatesAreNotAliased(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -305,7 +261,7 @@ func TestEntityUpdatesAreNotAliased(t *testing.T) {
 	store.Apply(sessionID, &acp.PlanUpdate{Plan: plan})
 	store.Apply(sessionID, &acp.CompactionUpdate{CompactionID: "c", Summary: acp.PatchValue(summary)})
 	store.Apply(sessionID, &acp.ToolCallUpdate{ToolCallID: "t", RawInput: acp.PatchValue(rawInput), Meta: acp.PatchValue(meta)})
-	// The caller reuses its buffers.
+
 	plan.Entries[0].Content = "changed"
 	plan.Entries[0].Meta["k"] = jsontext.Value(`2`)
 	plan.Meta["k"] = jsontext.Value(`2`)
@@ -329,9 +285,6 @@ func TestEntityUpdatesAreNotAliased(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: for `type: "command"`, "The IDs only associate the
-// permission with displayed state". Only a `tool_call` subject is applied
-// like a tool_call_update; other subjects create no tool call.
 func TestNonToolCallSubjectsCreateNoToolCall(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -353,9 +306,6 @@ func TestNonToolCallSubjectsCreateNoToolCall(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: "Custom or future status values can be used" and
-// "Custom tool kinds **MUST** begin with `_`." The Store keeps them, and
-// History replays them unchanged.
 func TestToolCallUnknownStatusAndKindPreserved(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -381,7 +331,6 @@ func TestToolCallUnknownStatusAndKindPreserved(t *testing.T) {
 	}
 }
 
-// rawAgentLines drives a client.Conn with raw lines from the Agent side.
 type rawAgentLines struct {
 	t       *testing.T
 	writer  io.Writer
@@ -416,8 +365,6 @@ func (r *rawAgentLines) receive() string {
 	}
 }
 
-// newRawAgentStore connects a client.Conn with a Store observer to raw
-// lines, and completes initialize.
 func newRawAgentStore(t *testing.T, handler client.Handler) (*Store, *rawAgentLines) {
 	t.Helper()
 	clientReader, agentWriter := io.Pipe()
@@ -467,13 +414,10 @@ func (p *rawPipe) Close() error {
 	return errors.Join(errs...)
 }
 
-// peekingHandler records the Store's tool call when a permission request
-// reaches the handler.
 type peekingHandler struct {
 	store *Store
 	mutex sync.Mutex
-	// seen are the Store's tool calls when each request reached the
-	// handler, in order.
+
 	seen []ToolCall
 }
 
@@ -492,12 +436,6 @@ func (h *peekingHandler) RequestPermission(_ context.Context, request *acp.Reque
 	return &acp.RequestPermissionResponse{Outcome: &acp.SelectedPermissionOutcome{OptionID: "a"}}, nil
 }
 
-// tool-calls.mdx: "Clients apply a `tool_call` subject's `toolCall` to their
-// stored tool call exactly like a `tool_call_update` notification, in the
-// order it was received relative to `session/update` notifications and
-// before showing the prompt. A first-seen `toolCallId` creates the tool
-// call." This checks it end to end: the Store holds the merged tool call
-// when the handler runs, and a later update applies after it.
 func TestPermissionSubjectAppliedInReceiveOrder(t *testing.T) {
 	t.Parallel()
 	handler := new(peekingHandler)
@@ -511,8 +449,7 @@ func TestPermissionSubjectAppliedInReceiveOrder(t *testing.T) {
 	raw.send(`{"jsonrpc":"2.0","id":"p2","method":"session/request_permission","params":{"sessionId":"s1","title":"Allow?","subject":{"type":"tool_call","toolCall":{"toolCallId":"new"}},"options":[{"optionId":"a","name":"Allow","kind":"allow_once"}]}}`)
 	raw.receive()
 	raw.send(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed"}}}`)
-	// A request after the update: its answer comes after the update was
-	// applied, because both pass the ordered stage in order.
+
 	raw.send(`{"jsonrpc":"2.0","id":"p3","method":"session/request_permission","params":{"sessionId":"s1","title":"Allow?","subject":{"type":"tool_call","toolCall":{"toolCallId":"c"}},"options":[{"optionId":"a","name":"Allow","kind":"allow_once"}]}}`)
 	raw.receive()
 	handler.mutex.Lock()

@@ -26,7 +26,6 @@ func decode(t *testing.T, update string) acp.SessionUpdate {
 	return decoded
 }
 
-// apply applies updates written as JSON and returns the session.
 func apply(t *testing.T, store *Store, updates ...string) *Session {
 	t.Helper()
 	for _, update := range updates {
@@ -45,9 +44,6 @@ func texts(blocks []acp.ContentBlock) string {
 	return strings.Join(parts, ",")
 }
 
-// TestMessageContentRules follows the example in the prompt lifecycle
-// page: [A] then chunk B is [A, B]; a later update [C] replaces it; chunks
-// append to [C].
 func TestMessageContentRules(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -76,7 +72,7 @@ func TestEntitiesAreKeyedByKindAndID(t *testing.T) {
 	t.Parallel()
 	var store Store
 	session := apply(t, &store,
-		// A chunk before any update creates the entity.
+
 		`{"sessionUpdate":"agent_thought_chunk","messageId":"same","content":{"type":"text","text":"thinking"}}`,
 		`{"sessionUpdate":"agent_message","messageId":"same","content":[{"type":"text","text":"answer"}]}`,
 		`{"sessionUpdate":"tool_call_update","toolCallId":"same"}`,
@@ -88,15 +84,13 @@ func TestEntitiesAreKeyedByKindAndID(t *testing.T) {
 	if got := texts(session.AgentMessages["same"].Content); got != "answer" {
 		t.Errorf("message %q", got)
 	}
-	// The first update of each entity fixes its timeline position; later
-	// updates do not move it.
+
 	want := []EntityRef{{KindAgentThought, "same"}, {KindAgentMessage, "same"}, {KindToolCall, "same"}}
 	if !slices.Equal(session.Timeline, want) {
 		t.Errorf("timeline %v, want %v", session.Timeline, want)
 	}
 }
 
-// TestMetaPatch follows the example in the extensibility page.
 func TestMetaPatch(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -327,7 +321,6 @@ func TestWait(t *testing.T) {
 	}
 }
 
-// stateRule is one x-state rule of the schema, for a session update.
 type stateRule struct {
 	Action string `json:"action"`
 	Target string `json:"target"`
@@ -336,9 +329,6 @@ type stateRule struct {
 	Value  string `json:"value"`
 }
 
-// implementedRules are the x-state rules this package implements, and an
-// update for each that the tests apply. TestStateRulesAreImplemented fails
-// when the schema adds, removes, or changes a rule.
 var implementedRules = map[string]struct {
 	rules   []stateRule
 	example string
@@ -370,8 +360,6 @@ var implementedRules = map[string]struct {
 	"subagent_update":           {[]stateRule{{Action: "upsert", Target: "subagent", ID: "sessionId"}}, `{"sessionUpdate":"subagent_update","sessionId":"x","title":"t"}`, func(s *Session) bool { return s.Children["x"].Title == "t" }},
 }
 
-// TestStateRulesAreImplemented compares the x-state rules of the pinned
-// schema with implementedRules, and applies the example of each.
 func TestStateRulesAreImplemented(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile("../schema/schema.json")
@@ -441,12 +429,8 @@ func TestPermissionSubjectIsApplied(t *testing.T) {
 	}
 }
 
-// TestObserverThroughConnection runs a Store as the observer of a real
-// connection: setup responses, replay, and updates.
 var _ client.Observer = (*Store)(nil)
 
-// TestHistoryRebuildsTheSession applies a session's History to a new Store
-// and checks that the entities match.
 func TestHistoryRebuildsTheSession(t *testing.T) {
 	t.Parallel()
 	var live Store
@@ -465,7 +449,7 @@ func TestHistoryRebuildsTheSession(t *testing.T) {
 	)
 	var rebuilt Store
 	for _, update := range original.History() {
-		// Each update survives the wire.
+
 		encoded, err := acp.Marshal(update)
 		if err != nil {
 			t.Fatal(err)
@@ -494,9 +478,6 @@ func TestHistoryRebuildsTheSession(t *testing.T) {
 	}
 }
 
-// TestHistoryClearsStaleValues applies a History to a Store that holds
-// older values for the same entities: unset fields and metadata keys that
-// the Agent no longer holds are cleared, and child directories survive.
 func TestHistoryClearsStaleValues(t *testing.T) {
 	t.Parallel()
 	var live Store
@@ -531,10 +512,6 @@ func TestHistoryClearsStaleValues(t *testing.T) {
 	}
 }
 
-// TestResumeChildBoundaries: during a resume with replay, a child
-// announced before its parent's replay_complete gets no current
-// capabilities or state, each announced child has its own replay, and a
-// failed resume discards the child state it received.
 func TestResumeChildBoundaries(t *testing.T) {
 	t.Parallel()
 	const cancel = `"capabilities":{"cancel":{}},"state":{"state":"running"}`
@@ -546,7 +523,7 @@ func TestResumeChildBoundaries(t *testing.T) {
 	if store.Session("child").Children["grandchild"].Capabilities != nil {
 		t.Fatal("beginResume kept the capabilities of a grandchild")
 	}
-	// Replayed announcements: historical.
+
 	apply(t, &store, `{"sessionUpdate":"subagent_update","sessionId":"child",`+cancel+`}`)
 	store.Apply("child", decode(t, `{"sessionUpdate":"subagent_update","sessionId":"grandchild",`+cancel+`}`))
 	store.Apply("grandchild", decode(t, `{"sessionUpdate":"replay_complete"}`))
@@ -559,7 +536,7 @@ func TestResumeChildBoundaries(t *testing.T) {
 	if got := store.Session("grandchild").Replay; got != ReplayMarked {
 		t.Fatalf("grandchild replay %v, want marked", got)
 	}
-	// After the root's marker, an announcement is current.
+
 	apply(t, &store, `{"sessionUpdate":"replay_complete"}`, `{"sessionUpdate":"subagent_update","sessionId":"child",`+cancel+`}`)
 	if store.Session(sessionID).Children["child"].Capabilities == nil {
 		t.Fatal("a current announcement did not set capabilities")
@@ -576,8 +553,6 @@ func TestResumeChildBoundaries(t *testing.T) {
 	}
 }
 
-// TestLateOutcomeOfReplacedResume: the late outcome of a resume that a
-// retry replaced does not end the tracking of the retry.
 func TestLateOutcomeOfReplacedResume(t *testing.T) {
 	t.Parallel()
 	const cancel = `"capabilities":{"cancel":{}},"state":{"state":"running"}`
@@ -596,8 +571,6 @@ func TestLateOutcomeOfReplacedResume(t *testing.T) {
 	}
 }
 
-// TestDiscardHistoryResetsChildren: with DiscardHistoryOnReplay, a child
-// that the replay announces starts again from its replayed history.
 func TestDiscardHistoryResetsChildren(t *testing.T) {
 	t.Parallel()
 	store := Store{DiscardHistoryOnReplay: true}
@@ -611,8 +584,6 @@ func TestDiscardHistoryResetsChildren(t *testing.T) {
 	}
 }
 
-// TestResumeUnconfirmsChildState: a resume makes the state of a child
-// session unconfirmed, not idle, until a new state_update.
 func TestResumeUnconfirmsChildState(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -629,8 +600,6 @@ func TestResumeUnconfirmsChildState(t *testing.T) {
 	}
 }
 
-// TestLateOutcomeAfterRetryEnded: the outcome of a replaced resume that
-// arrives after the retry ended changes nothing.
 func TestLateOutcomeAfterRetryEnded(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -651,9 +620,6 @@ func TestLateOutcomeAfterRetryEnded(t *testing.T) {
 	}
 }
 
-// A copy from Store.Session keeps its content when the Store appends more
-// chunks, and an append to the copy does not change the Store. The Store
-// appends in place, so this guards the clipping of copies.
 func TestSessionCopyIsStableAcrossAppends(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -679,8 +645,7 @@ func TestSessionCopyIsStableAcrossAppends(t *testing.T) {
 	if got := string(after.Terminals["t"].Output); got != "abcdef" {
 		t.Errorf("store output %q, want abcdef", got)
 	}
-	// The text chunks joined, and the appends to the copy did not reach
-	// the Store.
+
 	if got := texts(after.AgentMessages["m"].Content); got != "onetwo" {
 		t.Errorf("store message %q, want onetwo", got)
 	}
@@ -689,9 +654,6 @@ func TestSessionCopyIsStableAcrossAppends(t *testing.T) {
 	}
 }
 
-// Regression (API review 2026-12-02). Before the fix: Wait on an unknown
-// session creates it, so Session returns a non-nil session for an ID that
-// the Store never saw.
 func TestWaitDoesNotCreateSession(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -705,9 +667,6 @@ func TestWaitDoesNotCreateSession(t *testing.T) {
 	}
 }
 
-// A child has one state. Before the fix, a subagent_update mirror set only
-// Child.State and a state_update of the child set only its Session, so the
-// two copies differed (decision D16).
 func TestChildHasOneState(t *testing.T) {
 	t.Parallel()
 	child := func(store *Store) (*Child, *Session) {
@@ -751,7 +710,7 @@ func TestChildHasOneState(t *testing.T) {
 		if session.Completions != 1 {
 			t.Fatalf("completions %d, want 1", session.Completions)
 		}
-		// The mirror has no background list, so the child keeps its own.
+
 		if !session.BackgroundReported || len(session.Background) != 1 {
 			t.Fatalf("background %v, reported %v", session.Background, session.BackgroundReported)
 		}
@@ -768,7 +727,7 @@ func TestChildHasOneState(t *testing.T) {
 		t.Parallel()
 		var store Store
 		store.beginResume(sessionID, resumeOptions{Replay: true})
-		// Before replay_complete, the mirrored state is historical.
+
 		apply(t, &store, `{"sessionUpdate":"subagent_update","sessionId":"c","state":{"state":"running"}}`)
 		check(t, &store, ActivityUnconfirmed)
 	})
@@ -794,8 +753,6 @@ func TestActivityAndLifecycleStrings(t *testing.T) {
 	}
 }
 
-// A child announced again by another parent, after its first parent was
-// forgotten, takes its state to the new parent's entry.
 func TestChildStateFollowsTheCurrentParent(t *testing.T) {
 	t.Parallel()
 	var store Store

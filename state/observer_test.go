@@ -13,11 +13,9 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// replayAgent answers each prompt with one message, and replays one
-// message on resume. Its sessions have one config option.
 type replayAgent struct {
 	conn agent.Conn
-	// resumeGate, when set, holds each resume until it is closed.
+
 	resumeGate chan struct{}
 }
 
@@ -26,7 +24,7 @@ func (a *replayAgent) options(value bool) []acp.SessionConfigOption {
 }
 
 func (a *replayAgent) NewSession(ctx context.Context, _ *acp.NewSessionRequest) (*acp.NewSessionResponse, error) {
-	// A list update before the response: the response replaces it.
+
 	session := a.conn.Session("s1")
 	if err := session.Update(ctx, &acp.ConfigOptionUpdate{ConfigOptions: a.options(true)}); err != nil {
 		return nil, err
@@ -75,8 +73,6 @@ func (a *replayAgent) Prompt(_ context.Context, call *agent.PromptCall) {
 
 func (a *replayAgent) Cancel(context.Context, *acp.CancelSessionNotification) {}
 
-// newStoreHarness connects a Client with a Store to handler and
-// initializes the connection.
 func newStoreHarness(t *testing.T, handler *replayAgent) (client.Conn, *state.Store) {
 	t.Helper()
 	clientTransport, agentTransport := transport.Pipe()
@@ -110,7 +106,7 @@ func TestStoreObservesConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The response replaced the list from the earlier update.
+
 	if value, _ := store.Session(session.SessionID).ConfigOptions[0].BooleanValue(); value {
 		t.Fatal("the session/new response did not replace the config options")
 	}
@@ -127,8 +123,7 @@ func TestStoreObservesConnection(t *testing.T) {
 	if _, err := client.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: session.SessionID, Cwd: "/w", ReplayFrom: &acp.ReplayFromStart{}}); err != nil {
 		t.Fatal(err)
 	}
-	// ResumeSession returned after the Store applied the replay and the
-	// response.
+
 	current = store.Session(session.SessionID)
 	if current.Replay != state.ReplayComplete || current.AgentMessages["old"] == nil || !current.IsQuiet() {
 		t.Fatalf("after resume: replay %v, quiet %v", current.Replay, current.IsQuiet())
@@ -138,8 +133,6 @@ func TestStoreObservesConnection(t *testing.T) {
 	}
 }
 
-// TestStoreSeesAbandonedResume: when the caller of a resume stops waiting,
-// the Store still sees the outcome, and its replay ends.
 func TestStoreSeesAbandonedResume(t *testing.T) {
 	t.Parallel()
 	agent := &replayAgent{}
@@ -165,7 +158,6 @@ func TestStoreSeesAbandonedResume(t *testing.T) {
 	}
 }
 
-// A Store plugs into both sides of a connection.
 var (
 	_ client.Observer     = (*state.Store)(nil)
 	_ agent.Recorder      = (*state.Store)(nil)

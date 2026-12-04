@@ -11,12 +11,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// CreateElicitation asks the Client for structured input. The Client must
-// have advertised the request's mode. The request is session-scoped: an
-// empty SessionID is set to this session, and RequestID must be empty. For
-// a request-scoped elicitation, use [Conn.CreateElicitation].
-// The elicitationId of a URL elicitation must not be in use by another
-// URL elicitation of the connection that waits for an answer.
 func (s *agentSession) CreateElicitation(ctx context.Context, request *acp.CreateElicitationRequest) (*acp.CreateElicitationResponse, error) {
 	if err := s.conn.checkElicitationMode(request.Mode); err != nil {
 		return nil, err
@@ -39,14 +33,12 @@ func (s *agentSession) CreateElicitation(ctx context.Context, request *acp.Creat
 	response := new(acp.CreateElicitationResponse)
 	err := s.call(ctx, acp.MethodElicitationCreate, request, response)
 	if reservation != nil && (err != nil || response.Action != acp.ElicitationActionAccept) {
-		// Only an accepted URL elicitation stays outstanding: the external
-		// interaction goes on, and elicitation/complete names its ID.
+
 		s.conn.releaseURLElicitation(request.ElicitationID, reservation)
 	}
 	return response, err
 }
 
-// checkElicitationMode checks that the Client advertised the mode.
 func (c *agentConn) checkElicitationMode(mode acp.ElicitationMode) error {
 	clientRequest := c.ClientInitialization()
 	var elicitation *acp.ElicitationCapabilities
@@ -65,16 +57,12 @@ func (c *agentConn) checkElicitationMode(mode acp.ElicitationMode) error {
 			return fmt.Errorf("%w: elicitation.url", acp.ErrNotSupported)
 		}
 	default:
-		// A Client advertises only the modes of the schema.
+
 		return fmt.Errorf("%w: elicitation mode %q", acp.ErrNotSupported, mode)
 	}
 	return nil
 }
 
-// IncomingRequestID returns the ID of the Client's request whose handler
-// received ctx, or a context derived from it. Use it, for example, to log
-// the request, or to name it in a request-scoped elicitation, which
-// [Conn.CreateElicitation] does by itself.
 func IncomingRequestID(ctx context.Context) (acp.RequestID, bool) {
 	id, ok := jsonrpc.IncomingID(ctx)
 	if !ok {
@@ -89,18 +77,6 @@ func IncomingRequestID(ctx context.Context) (acp.RequestID, bool) {
 	return acp.RequestID{}, false
 }
 
-// CreateElicitation sends a request-scoped elicitation: one that belongs
-// to a Client request that is not answered yet, outside a session, for
-// example a login flow in [Authenticator.Login]. ctx must be the context
-// of that request's handler, or derived from it: the SDK sets
-// request.RequestID from it. request.SessionID and request.ToolCallID
-// must be empty. The Client must have advertised the request's mode.
-//
-// When the handler answers its request while the elicitation is pending,
-// the SDK first sends $/cancel_request for the elicitation, as the spec
-// requires. The elicitationId of a URL elicitation must not be in use by
-// another outstanding URL elicitation of the connection. An accepted URL
-// elicitation stays outstanding until [Conn.CompleteElicitation].
 func (c *agentConn) CreateElicitation(ctx context.Context, request *acp.CreateElicitationRequest) (*acp.CreateElicitationResponse, error) {
 	if jsonrpc.IsOrdered(ctx) {
 		return nil, acp.ErrBlockingCall
@@ -142,8 +118,6 @@ func (c *agentConn) CreateElicitation(ctx context.Context, request *acp.CreateEl
 	return response, nil
 }
 
-// callFor sends elicitation/create as a call that belongs to the incoming
-// request of ctx, and waits for the answer.
 func (c *agentConn) callFor(ctx context.Context, params jsontext.Value, result *acp.CreateElicitationResponse) error {
 	call, err := c.RPC.RequestFor(ctx, acp.MethodElicitationCreate, params)
 	if errors.Is(err, jsonrpc.ErrRequestAnswered) {
@@ -154,7 +128,7 @@ func (c *agentConn) callFor(ctx context.Context, params jsontext.Value, result *
 	}
 	raw, err := call.Await(ctx)
 	if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-		// Cancel is a no-op when the reply already cancelled the call.
+
 		call.Cancel()
 		call.Abandon()
 	}
@@ -167,10 +141,6 @@ func (c *agentConn) callFor(ctx context.Context, params jsontext.Value, result *
 	return nil
 }
 
-// CompleteElicitation tells the Client that the out-of-band interaction of
-// a request-scoped URL elicitation completed. It ends the elicitation: its
-// ID can be used again. For a session-scoped elicitation, use
-// [Session.CompleteElicitation].
 func (c *agentConn) CompleteElicitation(ctx context.Context, notification *acp.CompleteElicitationNotification) error {
 	encoded, err := acprpc.EncodeValue(notification)
 	if err != nil {
@@ -191,15 +161,10 @@ func (c *agentConn) CompleteElicitation(ctx context.Context, notification *acp.C
 	return waitQueued(ctx, wait)
 }
 
-// urlElicitation is the reservation of the elicitationId of an outstanding
-// URL elicitation. Its address identifies it, so that a late release does
-// not remove a later reservation of the same ID.
 type urlElicitation struct {
 	sessionID acp.SessionID
 }
 
-// reserveURLElicitation records the elicitationId of a URL elicitation
-// while it is outstanding.
 func (c *agentConn) reserveURLElicitation(elicitationID acp.ElicitationID, sessionID acp.SessionID) (*urlElicitation, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -211,7 +176,6 @@ func (c *agentConn) reserveURLElicitation(elicitationID acp.ElicitationID, sessi
 	return reservation, nil
 }
 
-// releaseURLElicitation removes the reservation, if the ID still has it.
 func (c *agentConn) releaseURLElicitation(elicitationID acp.ElicitationID, reservation *urlElicitation) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -220,9 +184,6 @@ func (c *agentConn) releaseURLElicitation(elicitationID acp.ElicitationID, reser
 	}
 }
 
-// CompleteElicitation tells the Client that the out-of-band interaction of
-// a URL elicitation completed. It ends the elicitation: its ID can be used
-// again.
 func (s *agentSession) CompleteElicitation(ctx context.Context, notification *acp.CompleteElicitationNotification) error {
 	encoded, err := acprpc.EncodeValue(notification)
 	if err != nil {

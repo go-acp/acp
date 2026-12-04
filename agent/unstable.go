@@ -11,13 +11,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// This file dispatches the Client requests that only the unstable schema
-// has. Each one needs its session capability and its optional interface:
-// without them, the Agent answers -32601, as for any method it does not
-// implement.
-
-// setSessionTitle runs session/set_title. The session does not have to be
-// active, so the handler runs for any session that is not a child.
 func (c *agentConn) setSessionTitle(ctx context.Context, request *jsonrpc.Request, reply jsonrpc.Reply) {
 	setter, ok := c.agent.(SessionTitleSetter)
 	if !ok || c.options.Capabilities.Session.Title == nil {
@@ -28,8 +21,7 @@ func (c *agentConn) setSessionTitle(ctx context.Context, request *jsonrpc.Reques
 	if !c.decodeParams(request, params, reply) || !c.rejectAnyChild(params.SessionID, reply) {
 		return
 	}
-	// A title that is empty is empty after any normalization, which the
-	// spec makes invalid.
+
 	if params.Title == "" {
 		_ = acprpc.ReplyWith(reply, nil, acp.InvalidParamsError("title is empty"))
 		return
@@ -46,9 +38,6 @@ func (c *agentConn) setSessionTitle(ctx context.Context, request *jsonrpc.Reques
 	})
 }
 
-// sessionStatus runs session/status. It is read-only and the session does
-// not have to be active, so the handler runs for any session that is not
-// a child.
 func (c *agentConn) sessionStatus(ctx context.Context, request *jsonrpc.Request, reply jsonrpc.Reply) {
 	reporter, ok := c.agent.(SessionStatusReporter)
 	if !ok || c.options.Capabilities.Session.Status == nil {
@@ -71,8 +60,6 @@ func (c *agentConn) sessionStatus(ctx context.Context, request *jsonrpc.Request,
 	})
 }
 
-// sessionOptions runs session/options. It creates no session, so it does
-// not change the lifecycle of request.SessionID.
 func (c *agentConn) sessionOptions(ctx context.Context, request *jsonrpc.Request, reply jsonrpc.Reply) {
 	resolver, ok := c.agent.(SessionOptionsResolver)
 	if !ok || c.options.Capabilities.Session.Options == nil {
@@ -99,8 +86,6 @@ func (c *agentConn) sessionOptions(ctx context.Context, request *jsonrpc.Request
 	})
 }
 
-// archiveSession runs session/archive. For an active session, it is the
-// flow of session/close, with ArchiveSession in place of CloseSession.
 func (c *agentConn) archiveSession(ctx context.Context, request *jsonrpc.Request, reply jsonrpc.Reply) {
 	archiver, ok := c.agent.(SessionArchiver)
 	if !ok || c.options.Capabilities.Session.Archive == nil {
@@ -122,8 +107,6 @@ func (c *agentConn) archiveSession(ctx context.Context, request *jsonrpc.Request
 	})
 }
 
-// unarchiveSession runs session/unarchive. It never resumes the session,
-// so the session's state does not change.
 func (c *agentConn) unarchiveSession(ctx context.Context, request *jsonrpc.Request, reply jsonrpc.Reply) {
 	archiver, ok := c.agent.(SessionArchiver)
 	if !ok || c.options.Capabilities.Session.Archive == nil {
@@ -143,10 +126,6 @@ func (c *agentConn) unarchiveSession(ctx context.Context, request *jsonrpc.Reque
 	})
 }
 
-// checkArchivedReported logs a session/list response of an Agent that
-// advertises session.archive and leaves out archived on a session, which
-// the spec requires on every listed session. The SDK cannot know the
-// value, so it sends the response as it is.
 func (c *agentConn) checkArchivedReported(ctx context.Context, sessions []acp.SessionInfo) {
 	if c.options.Capabilities.Session.Archive == nil {
 		return
@@ -159,9 +138,6 @@ func (c *agentConn) checkArchivedReported(ctx context.Context, sessions []acp.Se
 	}
 }
 
-// forkSession runs session/fork. The new session becomes active as after
-// session/new. The source session does not change, and it does not have
-// to be active.
 func (c *agentConn) forkSession(ctx context.Context, request *jsonrpc.Request, reply jsonrpc.Reply) {
 	forker, ok := c.agent.(SessionForker)
 	if !ok || c.options.Capabilities.Session.Fork == nil {
@@ -172,8 +148,7 @@ func (c *agentConn) forkSession(ctx context.Context, request *jsonrpc.Request, r
 	if !c.decodeParams(request, params, reply) || !c.rejectAnyChild(params.SessionID, reply) {
 		return
 	}
-	// An empty cursorId decodes like an absent one, but the spec makes a
-	// malformed cursorId invalid, not a fork of the whole session.
+
 	if params.CursorID == "" && acprpc.HasNonNullMember(request.Params, "cursorId") {
 		_ = acprpc.ReplyWith(reply, nil, acp.InvalidParamsError("cursorId is empty"))
 		return
@@ -196,11 +171,6 @@ func (c *agentConn) forkSession(ctx context.Context, request *jsonrpc.Request, r
 	})
 }
 
-// checkClientCapabilities returns an error that matches acp.ErrNotSupported
-// for an unstable update that needs a Client capability the Client did not
-// advertise: prompt suggestions need session.promptSuggestions (and its
-// image, audio or embeddedContext for those blocks), and skill entries in
-// available commands need session.commands.skill.
 func (c *agentConn) checkClientCapabilities(update acp.SessionUpdate) error {
 	var session *acp.ClientSessionCapabilities
 	if request := c.ClientInitialization(); request != nil && request.Capabilities != nil {

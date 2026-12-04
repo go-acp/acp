@@ -15,12 +15,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// This file checks the connection setup rules of the ACP v2 spec pages
-// overview.mdx, initialization.mdx, authentication.mdx, error.mdx and
-// extensibility.mdx.
-
-// specAgent is the test agent with authentication, tool call and terminal
-// cancellation, and custom methods.
 type specAgent struct {
 	*testAgent
 	logins    chan acp.AuthMethodID
@@ -72,7 +66,6 @@ func (a *specAgent) HandleExtensionNotification(_ context.Context, method string
 	a.notified <- method
 }
 
-// newSpecRawClient serves agent and returns a raw Client for it.
 func newSpecRawClient(t *testing.T, agent *specAgent, options *Options) *rawClient {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
@@ -95,7 +88,6 @@ func newSpecRawClient(t *testing.T, agent *specAgent, options *Options) *rawClie
 	return &rawClient{t: t, writer: clientTransport, scanner: scanner}
 }
 
-// newRawAgent returns a client.Conn and a raw Agent for it.
 func newRawAgent(t *testing.T, handler client.Handler) (client.Conn, *rawClient) {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
@@ -109,8 +101,6 @@ func newRawAgent(t *testing.T, handler client.Handler) (client.Conn, *rawClient)
 	return clientConn, &rawClient{t: t, writer: agentTransport, scanner: scanner}
 }
 
-// initializeRawAgent runs Initialize against a raw Agent that answers with
-// result.
 func initializeRawAgent(t *testing.T, clientConn client.Conn, agent *rawClient, result string) (*acp.InitializeResponse, error) {
 	t.Helper()
 	type outcome struct {
@@ -133,11 +123,6 @@ func initializeRawAgent(t *testing.T, clientConn client.Conn, agent *rawClient, 
 
 const rawAgentInitialized = `"result":{"protocolVersion":2,"info":{"name":"a","version":"1"},"capabilities":{"session":{}},"authMethods":[{"type":"agent","methodId":"agent-login","name":"Agent"},{"type":"terminal","methodId":"terminal-login","name":"Terminal"}]}`
 
-// Regression (spec review 2026-12-02). Before the fix: the SDK advertises terminal authentication methods to a Client that
-// did not enable capabilities.auth.terminal.
-//
-// authentication.mdx, "Advertising authentication": "Agents MUST NOT
-// advertise a terminal method unless this capability is present."
 func TestSpecWireTerminalAuthMethodNeedsClientCapability(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -154,12 +139,6 @@ func TestSpecWireTerminalAuthMethodNeedsClientCapability(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: auth/login reaches the Authenticator with a methodId that is not
-// advertised, or that names a terminal method.
-//
-// authentication.mdx, "Agent-handled authentication": "If methodId is not
-// an advertised method whose type uses auth/login, the Agent responds with
-// -32602 (Invalid params)."
 func TestSpecWireLoginChecksMethodID(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -180,11 +159,6 @@ func TestSpecWireLoginChecksMethodID(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: client.Conn.Login sends auth/login for a terminal method.
-//
-// authentication.mdx, "Agent-handled authentication": "Clients MUST NOT
-// pass a terminal method." The client.Conn checks other capability rules
-// locally and returns ErrNotSupported.
 func TestSpecWireClientLoginRejectsTerminalMethod(t *testing.T) {
 	t.Parallel()
 	clientConn, agent := newRawAgent(t, nil)
@@ -208,11 +182,6 @@ func TestSpecWireClientLoginRejectsTerminalMethod(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: Serve accepts authMethods with duplicate methodIds, although
-// it checks the other Options.
-//
-// authentication.mdx, "Advertising authentication": "Each methodId MUST be
-// unique within the list."
 func TestSpecWireDuplicateAuthMethodIDs(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newPipeTransports()
@@ -239,8 +208,6 @@ func TestSpecWireDuplicateAuthMethodIDs(t *testing.T) {
 	_ = clientTransport.Close()
 }
 
-// Regression (spec review 2026-12-02). Before the fix: a nil entry in
-// Options.AuthMethods makes Serve panic in the methodId check.
 func TestSpecWireNilAuthMethod(t *testing.T) {
 	t.Parallel()
 	for _, method := range []acp.AuthMethod{nil, (*acp.AuthMethodAgent)(nil), (*acp.AuthMethodTerminal)(nil), (*acp.OtherAuthMethod)(nil)} {
@@ -257,15 +224,6 @@ func TestSpecWireNilAuthMethod(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: tool_call/cancel and terminal/cancel for a session that does not
-// exist reach the Agent's handler, which answers success; set_config_option
-// and session/prompt get -32002 from the SDK.
-//
-// error.mdx, "Unknown sessions": "If a session-scoped request names a
-// session that does not exist or is not active on the connection, the
-// Agent MUST respond with -32002 and set data.sessionId to the requested
-// ID. [...] This applies to session/prompt, session/set_config_option,
-// tool_call/cancel, and terminal/cancel".
 func TestSpecWireCancelForUnknownSession(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -283,11 +241,6 @@ func TestSpecWireCancelForUnknownSession(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: CallExtension and NotifyExtension fail locally with nil params:
-// nil encodes as "params":null, which the runtime refuses to send.
-//
-// extensibility.mdx, "Extension methods": "Extension methods follow
-// standard JSON-RPC 2.0 semantics", where params "MAY be omitted".
 func TestSpecWireExtensionWithoutParams(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -303,12 +256,6 @@ func TestSpecWireExtensionWithoutParams(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: an error code outside the int32 range is truncated, so an
-// unrecognized code can turn into a recognized one: here 2^32-32002 becomes
-// -32002, and CloseSession reports success.
-//
-// error.mdx, "Error codes": "Receivers MUST treat an unrecognized code as a
-// generic failure."
 func TestSpecWireUnrecognizedErrorCode(t *testing.T) {
 	t.Parallel()
 	clientConn, agent := newRawAgent(t, nil)
@@ -330,15 +277,6 @@ func TestSpecWireUnrecognizedErrorCode(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the open union fallback for AuthMethod does not check its required
-// envelope members methodId and name, so {"type":"_x"} is kept as an
-// OtherAuthMethod, also with StrictDecoding. The same holds for every
-// generated fallback whose schema requires more than the discriminator
-// (AvailableCommand: name, description; PlanUpdateContent: planId).
-//
-// extensibility.mdx, "Validation": "For open tagged unions, receivers
-// validate the fallback's required envelope fields". schema.json, AuthMethod
-// "other": "required": ["type", "methodId", "name"].
 func TestSpecWireOtherAuthMethodEnvelope(t *testing.T) {
 	t.Parallel()
 	data := []byte(`{"protocolVersion":2,"info":{"name":"a","version":"1"},"authMethods":[{"type":"_x"}]}`)
@@ -355,13 +293,6 @@ func TestSpecWireOtherAuthMethodEnvelope(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: initialize marks the connection initialized before it queues
-// its response, so a message that the Agent sends from another goroutine
-// at that moment can reach the Client before the initialize response.
-//
-// initialization.mdx, "Before initialization completes": "Initialization
-// completes when the Agent responds successfully to initialize. Until then:
-// [...] Agents MUST NOT send requests or notifications."
 func TestSpecWireInitializeResponseComesFirst(t *testing.T) {
 	t.Parallel()
 	for iteration := range 200 {
@@ -390,7 +321,6 @@ func TestSpecWireInitializeResponseComesFirst(t *testing.T) {
 	}
 }
 
-// Version negotiation and validation edge cases that pass.
 func TestSpecWireInitializeEdgeCases(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -401,9 +331,9 @@ func TestSpecWireInitializeEdgeCases(t *testing.T) {
 		{name: "params array", params: `[2]`, want: `"code":-32602`},
 		{name: "negative version", params: `{"protocolVersion":-1,"info":{"name":"c","version":"1"}}`, want: `"code":-32602`},
 		{name: "exponent version", params: `{"protocolVersion":2e0,"info":{"name":"c","version":"1"}}`, want: `"code":-32602`},
-		// protocolVersion is read first: the other members are not checked.
+
 		{name: "old version with bad members", params: `{"protocolVersion":1,"info":"bad","capabilities":7}`, want: `"data":{"requested":1,"supported":[2]}`},
-		// A newer request is parsed as far as possible under version 2.
+
 		{name: "newer version with bad info", params: `{"protocolVersion":3,"info":"future"}`, want: `"result":{"protocolVersion":2`},
 		{
 			name:   "unknown members at every level",
@@ -424,8 +354,6 @@ func TestSpecWireInitializeEdgeCases(t *testing.T) {
 	}
 }
 
-// A failed repeat of initialize leaves the earlier initialization in
-// effect, and the latest successful one is what the Agent sees.
 func TestSpecWireFailedRepeatKeepsInitialization(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -451,8 +379,6 @@ func TestSpecWireFailedRepeatKeepsInitialization(t *testing.T) {
 	}
 }
 
-// Before initialization: custom and auth requests get -32600, custom
-// notifications are ignored, and the Agent cannot send.
 func TestSpecWireBeforeInitialization(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -473,8 +399,7 @@ func TestSpecWireBeforeInitialization(t *testing.T) {
 		t.Fatalf("notification %s before initialize reached the Agent", method)
 	default:
 	}
-	// After initialization a custom notification arrives, and an unknown
-	// non-custom notification is ignored without an answer.
+
 	clientConn.send(`{"jsonrpc":"2.0","method":"future/notification","params":{}}`)
 	clientConn.send(`{"jsonrpc":"2.0","method":"_com.example/n","params":{}}`)
 	if got := <-agent.notified; got != "_com.example/n" {
@@ -485,8 +410,6 @@ func TestSpecWireBeforeInitialization(t *testing.T) {
 	}
 }
 
-// auth/logout is gated like auth/login, and custom requests without params
-// reach the handler with nil params.
 func TestSpecWireMethodGatingMore(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()
@@ -511,8 +434,6 @@ func TestSpecWireMethodGatingMore(t *testing.T) {
 	}
 }
 
-// The Client checks the Agent's initialize answer: a version it does not
-// implement, and -32022 with its data.
 func TestSpecWireClientInitializeChecks(t *testing.T) {
 	t.Parallel()
 	t.Run("version 3", func(t *testing.T) {
@@ -556,9 +477,6 @@ func TestSpecWireClientInitializeChecks(t *testing.T) {
 	})
 }
 
-// The Client answers requests it does not implement with -32601, and
-// ignores notifications it does not know and $/cancel_request for unknown
-// IDs.
 func TestSpecWireClientUnknownMessages(t *testing.T) {
 	t.Parallel()
 	clientConn, agent := newRawAgent(t, nil)
@@ -585,11 +503,6 @@ func TestSpecWireClientUnknownMessages(t *testing.T) {
 	}
 }
 
-// An Agent whose only auth method is a terminal method advertises none to a
-// Client without auth.terminal, so auth/login and auth/logout get -32601.
-//
-// authentication.mdx: an empty authMethods list means the Agent does not
-// support auth/login and auth/logout.
 func TestSpecWireOnlyTerminalMethodHidesAuth(t *testing.T) {
 	t.Parallel()
 	agent := newSpecAgent()

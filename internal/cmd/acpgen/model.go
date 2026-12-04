@@ -11,8 +11,6 @@ import (
 	"unicode"
 )
 
-// skippedDefs are $defs that the generator does not emit. The JSON-RPC
-// envelopes and the method aggregates are the runtime's job.
 var skippedDefs = map[string]bool{
 	"AgentRequest":       true,
 	"AgentResponse":      true,
@@ -29,8 +27,6 @@ var skippedDefs = map[string]bool{
 	"ProxyNotification":  true,
 }
 
-// manualDefs are $defs written by hand in types_manual.go, with the Go type
-// that represents them and how a field of that type is declared.
 var manualDefs = map[string]typeRef{
 	"RequestId":                  {expr: "RequestID", kind: kindValue},
 	"Error":                      {expr: "Error", kind: kindStruct},
@@ -38,13 +34,10 @@ var manualDefs = map[string]typeRef{
 	"EmbeddedResourceResource":   {expr: "ResourceContents", kind: kindUnion},
 	"SessionConfigSelectOptions": {expr: "SessionConfigSelectOptions", kind: kindValue},
 	"MultiSelectItems":           {expr: "MultiSelectItems", kind: kindUnion},
-	// An untagged anyOf of a result and an MCP error.
+
 	"MessageMcpResponse": {expr: "MessageMCPResponse", kind: kindStruct},
 }
 
-// variantTypeNames name the Go types of union variants that share a $def
-// with other variants of the same union, when the name from the tag
-// collides with a $def. Every entry must be used.
 var variantTypeNames = map[string]string{
 	"CursorAnchor.user_message":    "CursorUserMessageAnchor",
 	"CursorAnchor.agent_message":   "CursorAgentMessageAnchor",
@@ -52,8 +45,6 @@ var variantTypeNames = map[string]string{
 	"CursorAnchor.session_message": "CursorSessionMessageAnchor",
 }
 
-// discriminatorNames names the enum types of discriminators inside objects
-// (an object with shared properties and an anyOf over a tag).
 var discriminatorNames = map[string]string{
 	"IdleStateUpdate.stopReason":         "StopReason",
 	"CreateElicitationRequest.mode":      "ElicitationMode",
@@ -61,33 +52,23 @@ var discriminatorNames = map[string]string{
 	"DiffChange.operation":               "DiffOperation",
 	"SessionConfigOption.type":           "SessionConfigOptionType",
 	"SetSessionConfigOptionRequest.type": "SessionConfigValueType",
-	// The same discriminator as SetSessionConfigOptionRequest.type.
+
 	"InitialSessionConfigOption.type": "SessionConfigValueType",
 }
 
-// conflictFields are flattened fields whose type differs between variants.
-// They are represented as raw JSON. Every entry must be used, so a schema
-// change that removes the conflict is noticed.
 var conflictFields = map[string]bool{
 	"SessionConfigOption.currentValue":    true,
 	"SetSessionConfigOptionRequest.value": true,
 	"InitialSessionConfigOption.value":    true,
 }
 
-// presenceFields are optional string fields whose empty value has a
-// meaning, so the Go type must tell "" from absent. They are pointers.
-// Every entry must be used. The generator also fails on an optional field
-// whose description says that an empty string is valid, so that a new one
-// is not missed.
 var presenceFields = map[string]bool{
-	// session-list.mdx: "An empty string is a valid cursor".
+
 	"ListSessionsResponse.nextCursor": true,
-	// The request echoes the nextCursor of the previous response.
+
 	"ListSessionsRequest.cursor": true,
 }
 
-// emptyIsMeaningful matches a description that gives the empty string a
-// meaning.
 var emptyIsMeaningful = regexp.MustCompile(`(?i)empty string is a valid`)
 
 type kind int
@@ -97,30 +78,28 @@ const (
 	kindInt
 	kindFloat
 	kindBool
-	kindStruct // a struct; optional fields are pointers
-	kindValue  // a value type with a useful zero value; optional fields use omitzero
-	kindUnion  // a sealed interface
-	kindEnum   // a named string or integer type
+	kindStruct
+	kindValue
+	kindUnion
+	kindEnum
 	kindSlice
 	kindMap
-	kindRaw  // jsontext.Value
-	kindMeta // Meta
+	kindRaw
+	kindMeta
 )
 
-// typeRef is a Go type expression for a schema node.
 type typeRef struct {
 	expr     string
 	kind     kind
 	nullable bool
-	elem     *typeRef // for slices and maps with a schema for their values
-	// itemsNonNull reports that the schema does not allow null for the
-	// array items or map values.
+	elem     *typeRef
+
 	itemsNonNull bool
 }
 
 type enumValue struct {
 	goName   string
-	value    string // the JSON value: a string, or integer text
+	value    string
 	doc      string
 	unstable bool
 }
@@ -132,7 +111,7 @@ type enumType struct {
 	base    string
 	values  []enumValue
 	open    bool
-	// unstable reports a type that only the unstable schema has.
+
 	unstable bool
 }
 
@@ -140,7 +119,7 @@ type aliasType struct {
 	name string
 	doc  string
 	base string
-	// typeAlias makes the type a Go alias (type X = Y) of base.
+
 	typeAlias bool
 	unstable  bool
 }
@@ -154,17 +133,15 @@ type field struct {
 	patch        bool
 	lenient      bool
 	skipInvalid  bool
-	elemType     string // element type, for skipInvalid
-	validateType string // the type used to validate a lenient field
-	// ref is the schema type of the field. Its expr is the Go type without
-	// the pointer or Patch wrapper.
+	elemType     string
+	validateType string
+
 	ref typeRef
-	// minItems is the minimum number of array items, or 0.
+
 	minItems int
-	// nonNullItems reports that the decoder must reject null array items or
-	// map values, because the Go element type would accept them.
+
 	nonNullItems bool
-	// unstable reports a field that only the unstable schema has.
+
 	unstable bool
 }
 
@@ -172,40 +149,31 @@ type structType struct {
 	name   string
 	doc    string
 	fields []*field
-	// forbidden are member names that propertyNames does not allow.
+
 	forbidden []string
-	// oneOf are the oneOf groups of the object itself.
+
 	oneOf []oneOfGroup
-	// tagField and tagVariants describe a flattened discriminator: the
-	// rules for each tag value. otherVariant has the rules for a tag value
-	// that the schema does not define, or is nil.
+
 	tagField     string
 	tagVariants  map[string]*variantRules
 	otherVariant *variantRules
 	tagOrder     []string
-	unions       []string // unions this struct is a variant of
-	// dependencies are members that require other members when present
-	// (an if/then).
+	unions       []string
+
 	dependencies []dependency
 	unstable     bool
 }
 
-// dependency is an if/then rule: when member is present, the members of
-// requires must be present too.
 type dependency struct {
 	member   string
 	requires []string
 }
 
-// variantRules are the rules of one alternative of a discriminated anyOf.
 type variantRules struct {
-	// required are the members that the alternative requires, without the
-	// discriminator.
 	required []string
-	// members are the property types of the alternative, without the
-	// discriminator, in schema order.
+
 	members []variantMember
-	// oneOf are the oneOf groups of the alternative.
+
 	oneOf []oneOfGroup
 }
 
@@ -214,11 +182,8 @@ type variantMember struct {
 	ref  typeRef
 }
 
-// oneOfGroup is a oneOf: exactly one of the alternatives must match.
 type oneOfGroup []*alternativeRule
 
-// alternativeRule is a oneOf alternative: an object with required members
-// and member names that propertyNames does not allow.
 type alternativeRule struct {
 	defName   string
 	required  []string
@@ -228,7 +193,7 @@ type alternativeRule struct {
 type unionVariant struct {
 	tag      string
 	typeName string
-	nested   bool // the variant is itself a union
+	nested   bool
 	unstable bool
 }
 
@@ -238,10 +203,9 @@ type unionType struct {
 	tagField string
 	variants []unionVariant
 	open     bool
-	// other has the rules of the fallback alternative of an open union, or
-	// is nil.
+
 	other *variantRules
-	// parents are unions that contain this union as a nested variant.
+
 	parents  []string
 	unstable bool
 }
@@ -272,14 +236,11 @@ type model struct {
 	usedConflict map[string]bool
 	usedPresence map[string]bool
 	usedVariant  map[string]bool
-	// alternatives are the oneOf alternatives, in order of first use.
+
 	alternatives      []*alternativeRule
 	alternativeByName map[string]*alternativeRule
 }
 
-// buildModel builds the model of a schema. With checkUsage, it fails when
-// an entry of a hand-written table is not used: the tables are for the
-// schema that the types are generated from.
 func buildModel(schema *node, checkUsage bool) (*model, error) {
 	defs := schema.get("$defs")
 	if defs == nil {
@@ -327,8 +288,6 @@ func buildModel(schema *node, checkUsage bool) (*model, error) {
 	return m, nil
 }
 
-// checkUsage fails when an entry of a hand-written table is not used, so
-// that a schema change that makes it unneeded is noticed.
 func (m *model) checkUsage() error {
 	for name := range conflictFields {
 		if !m.usedConflict[name] {
@@ -348,7 +307,6 @@ func (m *model) checkUsage() error {
 	return nil
 }
 
-// manualUses are the generated types that types_manual.go uses.
 var manualUses = []string{
 	"ErrorCode", "UnsupportedProtocolVersionErrorData", "SessionNotFoundErrorData",
 	"TextResourceContents", "BlobResourceContents",
@@ -356,15 +314,10 @@ var manualUses = []string{
 	"StringMultiSelectItems", "TitledMultiSelectItems",
 }
 
-// manualUsesUnstable are the generated types that the hand-written types
-// of unstable defs use. Only the unstable schema has them.
 var manualUsesUnstable = []string{"MCPError"}
 
 var identifierPattern = regexp.MustCompile(`[A-Z][A-Za-z0-9]*`)
 
-// prune removes the types that nothing reaches from a method, such as the
-// variant defs that were flattened into an object or copied into a
-// synthesized variant type.
 func (m *model) prune() {
 	reached := map[string]bool{}
 	var queue []string
@@ -410,9 +363,6 @@ func (m *model) prune() {
 	m.aliases = slices.DeleteFunc(m.aliases, func(alias *aliasType) bool { return !reached[alias.name] })
 }
 
-// upsertDefs returns the $defs whose optional fields are patch fields: the
-// targets of x-state "upsert" rules that write a whole session update
-// variant.
 func upsertDefs(defs *node) (map[string]bool, error) {
 	result := map[string]bool{}
 	sessionUpdate := defs.get("SessionUpdate")
@@ -433,8 +383,7 @@ func upsertDefs(defs *node) (map[string]bool, error) {
 			targets[rule.get("target").stringValue()] = ref
 		}
 	}
-	// Rules with a value path elsewhere must write a target that a session
-	// update variant already defines, so its type is already a patch type.
+
 	var walk func(n *node) error
 	walk = func(n *node) error {
 		if n == nil {
@@ -494,12 +443,11 @@ func (m *model) addDef(name string, def *node) error {
 		m.aliases = append(m.aliases, &aliasType{name: goTypeName, doc: doc, base: base})
 		return nil
 	case isRefAlias(def):
-		// The same type as another $def, such as the params of
-		// proxy/initialize, which are the params of initialize.
+
 		m.aliases = append(m.aliases, &aliasType{name: goTypeName, doc: doc, base: defTypeName(def.refName()), typeAlias: true})
 		return nil
 	case onlyAnnotations(def):
-		// Any JSON value, such as the result of proxy/successor.
+
 		m.aliases = append(m.aliases, &aliasType{name: goTypeName, doc: doc, base: "jsontext.Value", typeAlias: true})
 		return nil
 	default:
@@ -507,8 +455,6 @@ func (m *model) addDef(name string, def *node) error {
 	}
 }
 
-// isRefAlias reports whether a $def is an allOf of one $ref with only
-// annotations besides it.
 func isRefAlias(def *node) bool {
 	allOf := def.get("allOf")
 	if allOf == nil || len(allOf.items) != 1 || allOf.items[0].get("$ref") == nil || len(allOf.items[0].members) != 1 {
@@ -531,7 +477,6 @@ func isEnum(alternatives *node) bool {
 	return false
 }
 
-// unionTag returns the discriminator property of a tagged anyOf, or "".
 func unionTag(alternatives *node) string {
 	for _, alternative := range alternatives.items {
 		for _, property := range alternative.get("properties").fields() {
@@ -546,8 +491,7 @@ func unionTag(alternatives *node) string {
 func (m *model) addEnum(name, doc string, alternatives []*node) error {
 	enum := &enumType{name: name, doc: doc}
 	for _, alternative := range alternatives {
-		// The alternative without a const is the fallback for custom and
-		// future values. Its title varies ("other", "Other", "unknown").
+
 		if !alternative.has("const") {
 			if enum.open {
 				return fmt.Errorf("enum with two fallback alternatives")
@@ -585,8 +529,7 @@ func (m *model) addUnion(name, doc, tag string, alternatives []*node) error {
 	for _, alternative := range alternatives {
 		tagValue := alternative.get("properties").get(tag).constValue()
 		if tagValue == "" {
-			// The fallback for custom and future values: a string tag and a
-			// "not" over the known tags.
+
 			if !alternative.has("not") || union.open {
 				return fmt.Errorf("variant without %q const", tag)
 			}
@@ -617,8 +560,7 @@ func (m *model) addUnion(name, doc, tag string, alternatives []*node) error {
 			variant.nested = true
 		}
 		if refCount[ref] > 1 {
-			// One struct serves several tags. Give each tag its own type with
-			// the same fields, so the tag follows from the Go type.
+
 			variant.typeName = goName(tagValue)
 			if typeName, ok := variantTypeNames[name+"."+tagValue]; ok {
 				m.usedVariant[name+"."+tagValue] = true
@@ -680,9 +622,6 @@ func (m *model) addStruct(defName, name, doc string, def *node) error {
 	return nil
 }
 
-// ifThenDependency returns the rule of an if/then of the form "when member
-// X is a string, member Y is a string too". Both members must be optional
-// string fields, so that "is a string" means "is present and not null".
 func ifThenDependency(def *node, seen map[string]*field) (dependency, error) {
 	unsupported := errors.New("if/then other than \"a string member requires a string member\" is not supported")
 	if def.has("else") {
@@ -715,10 +654,6 @@ func ifThenDependency(def *node, seen map[string]*field) (dependency, error) {
 	return dependency{member: member, requires: []string{required}}, nil
 }
 
-// flattenVariants merges the variants of an object-level anyOf into one
-// struct. The discriminator becomes an enum field, and the fields of all
-// variants become optional fields. The rules of each variant are kept in
-// tagVariants and otherVariant, so that the codec can check them.
 func (m *model) flattenVariants(defName string, result *structType, def *node, seen map[string]*field) error {
 	alternatives := def.get("anyOf")
 	tag := unionTag(alternatives)
@@ -735,7 +670,7 @@ func (m *model) flattenVariants(defName string, result *structType, def *node, s
 	for _, alternative := range alternatives.items {
 		tagValue := alternative.get("properties").get(tag).constValue()
 		if slices.Equal(alternative.get("properties").get(tag).typeNames(), []string{"null"}) {
-			// The "none" alternative: the discriminator is absent or null.
+
 			continue
 		}
 		rules := &variantRules{}
@@ -764,7 +699,7 @@ func (m *model) flattenVariants(defName string, result *structType, def *node, s
 			return nil
 		}
 		if tagValue == "" {
-			// The fallback for custom and future values.
+
 			if !alternative.has("not") || enum.open {
 				return fmt.Errorf("variant without %q const", tag)
 			}
@@ -793,8 +728,7 @@ func (m *model) flattenVariants(defName string, result *structType, def *node, s
 		sort.Strings(rules.required)
 		result.tagVariants[tagValue] = rules
 	}
-	// Two objects can share a discriminator type when its values are the
-	// same.
+
 	if existing, ok := m.enumByName[enumName]; ok {
 		if !sameEnumValues(existing, enum) {
 			return fmt.Errorf("discriminator %s.%s: the values differ from those of %s", defName, tag, enumName)
@@ -804,9 +738,7 @@ func (m *model) flattenVariants(defName string, result *structType, def *node, s
 		m.enums = append(m.enums, enum)
 		m.enumByName[enumName] = enum
 	}
-	// The discriminator field has the enum type. When the object also
-	// declares it as a property (for example an optional stopReason), that
-	// property gets the enum type.
+
 	if existing, ok := seen[tag]; ok {
 		existing.goType = enumName
 		existing.validateType = enumName
@@ -814,21 +746,18 @@ func (m *model) flattenVariants(defName string, result *structType, def *node, s
 		return nil
 	}
 	tagField := &field{jsonName: tag, goName: goName(tag), goType: enumName, required: true, doc: enum.doc, ref: typeRef{expr: enumName, kind: kindEnum}}
-	// Put the discriminator first, as the spec examples do.
+
 	result.fields = slices.Insert(result.fields, 0, tagField)
 	seen[tag] = tagField
 	return nil
 }
 
-// sameEnumValues reports whether two enums have the same values.
 func sameEnumValues(a, b *enumType) bool {
 	return a.open == b.open && a.base == b.base && slices.EqualFunc(a.values, b.values, func(x, y enumValue) bool {
 		return x.goName == y.goName && x.value == y.value
 	})
 }
 
-// variantRules returns the required members and the property types of an
-// alternative, without the discriminator tag. It does not read oneOf.
 func (m *model) variantRules(alternative *node, tag string) (*variantRules, error) {
 	rules := &variantRules{}
 	for _, name := range alternative.get("required").stringList() {
@@ -849,9 +778,6 @@ func (m *model) variantRules(alternative *node, tag string) (*variantRules, erro
 	return rules, nil
 }
 
-// mergeOneOf merges the fields of oneOf alternatives (each an allOf $ref)
-// into a struct as optional fields, and returns the alternatives, so that
-// the codec can check that exactly one matches.
 func (m *model) mergeOneOf(defName string, result *structType, oneOf *node, seen map[string]*field) (oneOfGroup, error) {
 	var group oneOfGroup
 	for _, alternative := range oneOf.items {
@@ -880,8 +806,6 @@ func (m *model) mergeOneOf(defName string, result *structType, oneOf *node, seen
 	return group, nil
 }
 
-// alternative returns the rule of a oneOf alternative def, shared by every
-// struct that uses it.
 func (m *model) alternative(defName string, def *node) (*alternativeRule, error) {
 	if rule, ok := m.alternativeByName[defName]; ok {
 		return rule, nil
@@ -896,9 +820,6 @@ func (m *model) alternative(defName string, def *node) (*alternativeRule, error)
 	return rule, nil
 }
 
-// forbiddenNames returns the member names that the propertyNames of an
-// object schema does not allow. Only {"not": {"const": name}} and
-// {"not": {"enum": [names]}} are supported.
 func forbiddenNames(def *node) ([]string, error) {
 	propertyNames := def.get("propertyNames")
 	if propertyNames == nil {
@@ -994,14 +915,13 @@ func (m *model) newField(defName, name string, schema *node, required, patch boo
 		return nil, fmt.Errorf("minItems on a non-array")
 	}
 	newField.minItems = minItems
-	// A struct or a hand-written value type rejects null itself.
+
 	if ref.elem != nil && ref.itemsNonNull && ref.elem.kind != kindStruct && ref.elem.kind != kindValue {
 		newField.nonNullItems = true
 	}
 	return newField, nil
 }
 
-// isStringAlias reports whether a $def name is a plain string type.
 func (m *model) isStringAlias(goTypeName string) bool {
 	for _, def := range m.defs.members {
 		if defTypeName(def.name) == goTypeName {
@@ -1011,8 +931,6 @@ func (m *model) isStringAlias(goTypeName string) bool {
 	return false
 }
 
-// arrayMinItems returns the minItems of an array schema, of the array
-// alternative of a nullable anyOf, or 0.
 func arrayMinItems(schema *node) (int, error) {
 	candidates := append([]*node{schema}, schema.get("anyOf").list()...)
 	for _, candidate := range candidates {
@@ -1029,9 +947,6 @@ func arrayMinItems(schema *node) (int, error) {
 	return 0, nil
 }
 
-// allowsNull reports whether a schema accepts the JSON null: its type
-// includes null, it has no type constraint, or an anyOf alternative or the
-// referenced $def accepts null.
 func (m *model) allowsNull(schema *node, depth int) bool {
 	if schema == nil || depth > 16 {
 		return false
@@ -1049,7 +964,7 @@ func (m *model) allowsNull(schema *node, depth int) bool {
 			}
 		}
 	}
-	// A schema with only annotations accepts any value.
+
 	for _, objectMember := range schema.members {
 		if objectMember.name != "description" && objectMember.name != "title" && !strings.HasPrefix(objectMember.name, "x-") {
 			return false
@@ -1058,7 +973,6 @@ func (m *model) allowsNull(schema *node, depth int) bool {
 	return true
 }
 
-// resolve returns the Go type of a schema node, ignoring nullability.
 func (m *model) resolve(schema *node, propertyName string) (typeRef, error) {
 	if ref := schema.refName(); ref != "" {
 		return m.resolveDef(ref)
@@ -1076,7 +990,7 @@ func (m *model) resolve(schema *node, propertyName string) (typeRef, error) {
 			result.nullable = true
 			return result, err
 		}
-		// An inline request ID: integer or string.
+
 		if len(nonNull) == 2 && nonNull[0].get("title").stringValue() == "Number" && nonNull[1].get("title").stringValue() == "Str" {
 			return typeRef{expr: "RequestID", kind: kindValue, nullable: true}, nil
 		}
@@ -1137,7 +1051,6 @@ func onlyAnnotations(schema *node) bool {
 	return true
 }
 
-// resolveDef returns the Go type for a reference to a $def.
 func (m *model) resolveDef(name string) (typeRef, error) {
 	if manual, ok := manualDefs[name]; ok {
 		return manual, nil
@@ -1193,8 +1106,6 @@ func integerGoType(format string) (string, error) {
 	return "", fmt.Errorf("unsupported integer format %q", format)
 }
 
-// linkUnions records, for each struct, the unions it belongs to, and for
-// each nested union its parents.
 func (m *model) linkUnions() error {
 	for _, union := range m.unions {
 		for _, variant := range union.variants {
@@ -1250,9 +1161,7 @@ func (m *model) addMethods() error {
 			}
 		}
 	}
-	// A method name can have several entries: mcp/message is a request
-	// to the Client and a notification to the Agent, and proxy/successor
-	// is a request and a notification.
+
 	sort.SliceStable(m.methods, func(i, j int) bool {
 		if m.methods[i].name != m.methods[j].name {
 			return m.methods[i].name < m.methods[j].name
@@ -1270,16 +1179,11 @@ var initialisms = map[string]string{
 	"json": "JSON", "api": "API", "uuid": "UUID", "acp": "ACP", "llm": "LLM",
 }
 
-// typeRenames gives Go names to $defs whose schema name reads badly in
-// Go. The tool call content variants "Content" and "Terminal" would sit
-// next to ContentBlock and TerminalUpdate with names that say nothing
-// about tool calls.
 var typeRenames = map[string]string{
 	"Content":  "ToolCallContentBlock",
 	"Terminal": "TerminalReference",
 }
 
-// defTypeName returns the Go type name of a $def.
 func defTypeName(name string) string {
 	if renamed, ok := typeRenames[name]; ok {
 		return renamed
@@ -1287,8 +1191,6 @@ func defTypeName(name string) string {
 	return goName(name)
 }
 
-// goName converts a schema name (camelCase, snake_case, PascalCase, a
-// method name, or a title) to an exported Go identifier.
 func goName(name string) string {
 	var words []string
 	var current []rune

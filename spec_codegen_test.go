@@ -18,16 +18,6 @@ import (
 	"testing"
 )
 
-// This file checks the generated protocol types against
-// schema/schema.unstable.json, which has everything that schema/schema.json
-// has, mechanically. It walks the schema from the methods of x-methods, finds
-// the Go type of every $def it reaches through the Go struct fields and by
-// decoding generated examples, and checks fields, required members,
-// nullability, patch fields, numeric types, enums, unions and the method
-// table. The examples are generated from the schema: a minimal one with only
-// the required members and a maximal one with every member.
-
-// codegenSchema is the parsed schema.
 type codegenSchema struct {
 	root map[string]any
 	defs map[string]map[string]any
@@ -67,8 +57,6 @@ func loadCodegenSchema(t *testing.T) *codegenSchema {
 	return codegenSchemaValue
 }
 
-// Small accessors for decoded schema nodes.
-
 func schemaObject(value any) map[string]any {
 	object, _ := value.(map[string]any)
 	return object
@@ -89,7 +77,6 @@ func schemaStrings(value any) []string {
 	return result
 }
 
-// schemaRef returns the $defs name of a "$ref" or "allOf: [{$ref}]" node.
 func schemaRef(node map[string]any) string {
 	if ref, ok := node["$ref"].(string); ok {
 		return strings.TrimPrefix(ref, "#/$defs/")
@@ -100,7 +87,6 @@ func schemaRef(node map[string]any) string {
 	return ""
 }
 
-// schemaTypes returns the "type" keyword without "null".
 func schemaTypes(node map[string]any) []string {
 	var types []string
 	switch value := node["type"].(type) {
@@ -122,7 +108,6 @@ func isNullType(node map[string]any) bool {
 	return false
 }
 
-// schemaNullable reports whether a property allows null.
 func schemaNullable(node map[string]any) bool {
 	if types, ok := node["type"].([]any); ok && slices.Contains(schemaStrings(types), "null") {
 		return true
@@ -135,7 +120,6 @@ func schemaNullable(node map[string]any) bool {
 	return false
 }
 
-// nonNullAlternatives returns the anyOf alternatives that are not null.
 func nonNullAlternatives(node map[string]any) []map[string]any {
 	var result []map[string]any
 	for _, alternative := range schemaList(node["anyOf"]) {
@@ -146,8 +130,6 @@ func nonNullAlternatives(node map[string]any) []map[string]any {
 	return result
 }
 
-// propertyRef returns the def that a property refers to, directly, through
-// a nullable anyOf, as array items or as map values.
 func propertyRef(node map[string]any) string {
 	if ref := schemaRef(node); ref != "" {
 		return ref
@@ -164,7 +146,6 @@ func propertyRef(node map[string]any) string {
 	return ""
 }
 
-// unionTagOf returns the discriminator of a tagged anyOf, or "".
 func unionTagOf(alternatives []any) string {
 	for _, alternative := range alternatives {
 		for name, property := range schemaObject(schemaObject(alternative)["properties"]) {
@@ -185,9 +166,8 @@ func isEnumAlternatives(alternatives []any) bool {
 	return false
 }
 
-// schemaVariant is one alternative of a tagged anyOf.
 type schemaVariant struct {
-	tagValue string // "" for the "other" and "none" alternatives
+	tagValue string
 	other    bool
 	none     bool
 	node     map[string]any
@@ -210,8 +190,7 @@ func variantsOf(alternatives []any, tag string) []schemaVariant {
 			case node["not"] != nil:
 				variant.other = true
 			default:
-				// An untagged alternative, such as the titled form of
-				// MultiSelectItems.
+
 				variant.none = true
 			}
 		}
@@ -219,8 +198,6 @@ func variantsOf(alternatives []any, tag string) []schemaVariant {
 	}
 	return result
 }
-
-// Example generation.
 
 const customTag = "_example.com/custom"
 
@@ -237,7 +214,6 @@ func (b *exampleBuilder) def(name string, depth int) any {
 	return b.value(def, depth+1)
 }
 
-// value returns an example value for a schema node.
 func (b *exampleBuilder) value(node map[string]any, depth int) any {
 	if depth > 80 {
 		panic("example recursion")
@@ -264,7 +240,7 @@ func (b *exampleBuilder) value(node map[string]any, depth int) any {
 	}
 	types := schemaTypes(node)
 	if len(types) == 0 {
-		// Any JSON value.
+
 		return map[string]any{"any": []any{1.0, "x", true}}
 	}
 	switch types[0] {
@@ -302,14 +278,12 @@ func (b *exampleBuilder) value(node map[string]any, depth int) any {
 	panic(fmt.Sprintf("no example for %v", node))
 }
 
-// unionVariant returns an example of variant index of a tagged anyOf.
 func (b *exampleBuilder) unionVariant(alternatives []any, index, depth int) any {
 	tag := unionTagOf(alternatives)
 	variant := variantsOf(alternatives, tag)[index]
 	if variant.other {
 		result := map[string]any{tag: customTag, "custom": 1.0}
-		// The fallback alternative can require more members than the tag,
-		// such as the methodId and name of an AuthMethod.
+
 		properties := schemaObject(variant.node["properties"])
 		for _, name := range schemaStrings(variant.node["required"]) {
 			if name != tag {
@@ -328,8 +302,6 @@ func (b *exampleBuilder) unionVariant(alternatives []any, index, depth int) any 
 	return result
 }
 
-// object returns an example of an object node. For an object with an anyOf
-// over a discriminator, variant picks the alternative.
 func (b *exampleBuilder) object(node map[string]any, variant, depth int) map[string]any {
 	result := map[string]any{}
 	b.addProperties(result, node, depth)
@@ -388,8 +360,6 @@ func (b *exampleBuilder) addProperties(result map[string]any, node map[string]an
 	b.addFirstOneOf(result, node, depth)
 }
 
-// addFirstOneOf adds the members of the first oneOf alternative (the
-// session scope of an elicitation).
 func (b *exampleBuilder) addFirstOneOf(result map[string]any, node map[string]any, depth int) {
 	oneOf := schemaList(node["oneOf"])
 	if len(oneOf) == 0 || node["properties"] == nil && node["not"] == nil {
@@ -409,12 +379,10 @@ func mustJSON(t *testing.T, value any) []byte {
 	return data
 }
 
-// Binding of $defs to Go types.
-
 type defBinding struct {
 	def       string
 	goType    reflect.Type
-	flattened bool // the def is flattened into goType (an object-level anyOf variant)
+	flattened bool
 }
 
 var (
@@ -426,7 +394,6 @@ func isPatchType(goType reflect.Type) bool {
 	return goType.Kind() == reflect.Struct && strings.HasPrefix(goType.Name(), "Patch[")
 }
 
-// baseGoType strips pointers, Patch, slices and maps.
 func baseGoType(goType reflect.Type) reflect.Type {
 	for {
 		switch {
@@ -444,7 +411,6 @@ func baseGoType(goType reflect.Type) reflect.Type {
 	}
 }
 
-// jsonField finds the struct field with a JSON member name.
 func jsonField(goType reflect.Type, name string) (reflect.StructField, bool, bool) {
 	for index := range goType.NumField() {
 		structField := goType.Field(index)
@@ -461,8 +427,6 @@ func jsonField(goType reflect.Type, name string) (reflect.StructField, bool, boo
 	return reflect.StructField{}, false, false
 }
 
-// decodeExample decodes data strictly into a new value of goType and
-// returns a pointer to it.
 func decodeExample(goType reflect.Type, data []byte) (reflect.Value, error) {
 	pointer := reflect.New(goType)
 	err := json.Unmarshal(data, pointer.Interface(), decodeOptions(true))
@@ -473,8 +437,6 @@ func encodeExample(pointer reflect.Value) ([]byte, error) {
 	return json.Marshal(pointer.Interface(), marshalOptions(json.Deterministic(true)))
 }
 
-// codegenBindings walks the schema from the methods and returns the Go type
-// of every $def it reaches.
 func codegenBindings(t *testing.T) []defBinding {
 	t.Helper()
 	schema := loadCodegenSchema(t)
@@ -567,7 +529,7 @@ func (s *codegenSchema) bind() ([]defBinding, error) {
 				add(manual)
 			}
 			if def["properties"] == nil {
-				continue // RequestID, SessionConfigSelectOptions
+				continue
 			}
 			bindProperties := func(node map[string]any) {
 				for name, property := range schemaObject(node["properties"]) {
@@ -577,7 +539,7 @@ func (s *codegenSchema) bind() ([]defBinding, error) {
 					}
 					structField, _, ok := jsonField(goType, name)
 					if !ok {
-						continue // reported by TestSchemaStructFields
+						continue
 					}
 					add(defBinding{def: ref, goType: baseGoType(structField.Type)})
 				}
@@ -606,7 +568,6 @@ func (s *codegenSchema) bind() ([]defBinding, error) {
 	return result, nil
 }
 
-// sideDirections are the directions of the x-methods sides.
 var sideDirections = map[string]direction{
 	"agent":    directionClientToAgent,
 	"client":   directionAgentToClient,
@@ -614,9 +575,6 @@ var sideDirections = map[string]direction{
 	"proxy":    directionProxy,
 }
 
-// methodByName returns the only methodTable entry with a name and kind.
-// It reports false when there is none, or one for each of several
-// directions, such as for mcp/message requests and notifications.
 func methodByName(name string, notification bool) (methodInfo, bool) {
 	var found []methodInfo
 	for key, info := range methodTable {
@@ -630,8 +588,6 @@ func methodByName(name string, notification bool) (methodInfo, bool) {
 	return found[0], true
 }
 
-// aliasTarget returns the $def that a $def is an alias of (an allOf of one
-// $ref and annotations, which is a Go type alias), or the name itself.
 func (s *codegenSchema) aliasTarget(name string) string {
 	def := s.defs[name]
 	allOf := schemaList(def["allOf"])
@@ -644,16 +600,10 @@ func (s *codegenSchema) aliasTarget(name string) string {
 	return name
 }
 
-// nestedUnions are union variants that are unions themselves. The walk
-// cannot find their Go interface by decoding, because decoding returns a
-// variant of the inner union.
 var nestedUnions = map[string]reflect.Type{
 	"StateUpdate": reflect.TypeFor[StateUpdate](),
 }
 
-// manualBindings are $defs that hand-written types reach in a way the walk
-// cannot see: the forms of SessionConfigSelectOptions, and the data of
-// Error, which is raw JSON with typed accessors.
 var manualBindings = map[string][]defBinding{
 	"SessionConfigSelectOptions": {
 		{def: "SessionConfigSelectOption", goType: reflect.TypeFor[SessionConfigSelectOption]()},
@@ -676,8 +626,6 @@ func mustJSONNoT(value any) []byte {
 	return data
 }
 
-// notGenerated are the $defs that have no Go type of their own, with the
-// reason.
 var notGenerated = map[string]string{
 	"AgentRequest":       "JSON-RPC envelope aggregate; internal/jsonrpc",
 	"AgentResponse":      "JSON-RPC envelope aggregate; internal/jsonrpc",
@@ -691,22 +639,16 @@ var notGenerated = map[string]string{
 	"ProxyRequest":       "JSON-RPC envelope aggregate; internal/jsonrpc",
 	"ProxyResponse":      "JSON-RPC envelope aggregate; internal/jsonrpc",
 	"ProxyNotification":  "JSON-RPC envelope aggregate; internal/jsonrpc",
-	// The Go types are aliases (type X = Y), so they have the Go type of the
-	// def that they are an alias of.
+
 	"InitializeProxyRequest":  "Go type alias of InitializeRequest",
 	"InitializeProxyResponse": "Go type alias of InitializeResponse",
 }
 
-// sharedVariantDefs are $defs that several variants of one union use, so
-// that each variant has a Go type of its own with the same fields.
 var sharedVariantDefs = map[string]bool{
 	"ContentChunk":        true,
 	"CursorMessageAnchor": true,
 }
 
-// TestSchemaDefsHaveGoTypes checks that every $def reached from a method
-// has a Go type, and that every $def is either reached or listed in
-// notGenerated with a reason.
 func TestSchemaDefsHaveGoTypes(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -729,9 +671,7 @@ func TestSchemaDefsHaveGoTypes(t *testing.T) {
 			t.Errorf("$defs.%s is bound to %v but listed in notGenerated", name, bound[name])
 		}
 	}
-	// A def with several Go types must be a shared variant (ContentChunk),
-	// a def that is flattened into its parents, or a def that is also the
-	// type of a conflicting flattened field, which is raw JSON.
+
 	for name, goTypes := range bound {
 		if len(goTypes) < 2 {
 			continue
@@ -746,7 +686,7 @@ func TestSchemaDefsHaveGoTypes(t *testing.T) {
 			t.Errorf("$defs.%s has several Go types: %v", name, goTypes)
 		}
 	}
-	// nestedUnions must list every union variant that is itself a union.
+
 	for name, def := range schema.defs {
 		alternatives := schemaList(def["anyOf"])
 		if def["properties"] != nil || unionTagOf(alternatives) == "" {
@@ -766,8 +706,6 @@ func TestSchemaDefsHaveGoTypes(t *testing.T) {
 	}
 }
 
-// upsertTargets returns the defs whose optional fields are patch fields,
-// computed from x-state as the spec defines it.
 func (s *codegenSchema) upsertTargets() map[string]bool {
 	result := map[string]bool{}
 	for _, alternative := range schemaList(s.defs["SessionUpdate"]["anyOf"]) {
@@ -782,7 +720,6 @@ func (s *codegenSchema) upsertTargets() map[string]bool {
 	return result
 }
 
-// expectedKinds maps an integer format to its Go kind.
 var expectedKinds = map[string]reflect.Kind{
 	"uint16": reflect.Uint16,
 	"uint32": reflect.Uint32,
@@ -792,11 +729,6 @@ var expectedKinds = map[string]reflect.Kind{
 	"double": reflect.Float64,
 }
 
-// TestSchemaStructFields checks the Go fields of every object $def: each
-// property has a field with its JSON name, required members are not
-// omitzero, optional members are, optional scalars are pointers, patch
-// fields are exactly the optional fields of upsert updates, and numeric
-// fields have the Go kind of the schema format.
 func TestSchemaStructFields(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -845,8 +777,6 @@ func TestSchemaStructFields(t *testing.T) {
 	}
 }
 
-// structExamples returns the examples of an object def: one per variant
-// of an object-level anyOf, otherwise one.
 func structExamples(schema *codegenSchema, def map[string]any, maximal bool) []map[string]any {
 	builder := &exampleBuilder{schema: schema, maximal: maximal}
 	alternatives := schemaList(def["anyOf"])
@@ -860,11 +790,6 @@ func structExamples(schema *codegenSchema, def map[string]any, maximal bool) []m
 	return result
 }
 
-// TestSchemaStructRoundTrip decodes the minimal and the maximal example of
-// every object $def strictly, encodes it again and compares the JSON. It
-// also checks that each required member is required, that null is
-// accepted where the schema allows it, and that unknown members are
-// ignored.
 func TestSchemaStructRoundTrip(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -904,7 +829,7 @@ func checkStructExample(t *testing.T, schema *codegenSchema, binding defBinding,
 	if path, ok := sameJSON(want, got, "$"); !ok {
 		t.Errorf("round trip differs at %s\nwant: %s\ngot:  %s", path, data, encoded)
 	}
-	// Unknown members are ignored.
+
 	withUnknown := maps.Clone(example)
 	withUnknown["futureMember"] = map[string]any{"x": 1.0}
 	if _, err := decodeExample(binding.goType, mustJSON(t, withUnknown)); err != nil {
@@ -936,7 +861,7 @@ func checkStructExample(t *testing.T, schema *codegenSchema, binding defBinding,
 		}
 		withNull := maps.Clone(example)
 		withNull[name] = nil
-		// An if/then can require the member when another member is present.
+
 		if slices.Contains(schemaStrings(schemaObject(def["then"])["required"]), name) {
 			for _, condition := range schemaStrings(schemaObject(def["if"])["required"]) {
 				delete(withNull, condition)
@@ -948,10 +873,6 @@ func checkStructExample(t *testing.T, schema *codegenSchema, binding defBinding,
 	}
 }
 
-// TestSchemaUnions checks every tagged union: each variant decodes to its
-// own Go type and encodes again with the discriminator first, an unknown
-// value decodes to Other<Union> with the raw JSON kept, and a missing
-// discriminator is an error.
 func TestSchemaUnions(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -963,7 +884,7 @@ func TestSchemaUnions(t *testing.T) {
 		alternatives := schemaList(def["anyOf"])
 		tag := unionTagOf(alternatives)
 		if tag == "" {
-			continue // ResourceContents is untagged
+			continue
 		}
 		t.Run(binding.def, func(t *testing.T) {
 			t.Parallel()
@@ -1028,7 +949,6 @@ func TestSchemaUnions(t *testing.T) {
 	}
 }
 
-// goConstants returns the constants of each named type in the given files.
 func goConstants(t *testing.T, files ...string) map[string][]string {
 	t.Helper()
 	result := map[string][]string{}
@@ -1082,9 +1002,6 @@ func constText(value any) string {
 	return fmt.Sprint(value)
 }
 
-// schemaEnums returns the values and openness of every enum in the
-// schema, keyed by the def name, or by "Def.property" for a discriminator
-// of an object-level anyOf.
 func (s *codegenSchema) schemaEnums() map[string]schemaEnum {
 	result := map[string]schemaEnum{}
 	for name, def := range s.defs {
@@ -1129,9 +1046,6 @@ type schemaEnum struct {
 	open   bool
 }
 
-// TestSchemaEnums checks every enum: the Go constants are exactly the
-// schema values, Known reports them, and an unknown value decodes for an
-// open enum and fails for a closed one.
 func TestSchemaEnums(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -1189,8 +1103,6 @@ func TestSchemaEnums(t *testing.T) {
 	}
 }
 
-// schemaMethodKeys returns the methods of the x-methods of a schema file
-// as method table keys, with the x-methods entry of each.
 func schemaMethodKeys(t *testing.T, path string) map[methodKey]map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -1219,8 +1131,6 @@ func schemaMethodKeys(t *testing.T, path string) map[methodKey]map[string]any {
 	return result
 }
 
-// metaMethodNames returns the methods of a meta file as "side name"
-// strings.
 func metaMethodNames(t *testing.T, path string) map[string]bool {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -1243,10 +1153,6 @@ func metaMethodNames(t *testing.T, path string) map[string]bool {
 	return result
 }
 
-// TestSchemaMethods checks methods.gen.go against the x-methods of both
-// schemas and their meta files: every method, its direction, its params
-// and result types, and that a method is unstable when only the unstable
-// schema has it.
 func TestSchemaMethods(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -1297,8 +1203,7 @@ func TestSchemaMethods(t *testing.T) {
 			}
 			defName := strings.TrimPrefix(ref, "#/$defs/")
 			def := schema.defs[defName]
-			// A def that is an alias of another def has the Go type of the
-			// other def.
+
 			goName := reflect.TypeOf(newValue()).Elem().Name()
 			if want := schema.aliasTarget(defName); !strings.EqualFold(strings.ReplaceAll(goName, "MCP", "Mcp"), want) && goName != "Value" {
 				t.Errorf("method %v: %s is %s, want %s", key, member, goName, want)
@@ -1325,7 +1230,6 @@ func TestSchemaMethods(t *testing.T) {
 	}
 }
 
-// loadSchemaRoot reads a schema file.
 func loadSchemaRoot(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -1339,21 +1243,15 @@ func loadSchemaRoot(t *testing.T, path string) map[string]any {
 	return root
 }
 
-// constraintCheck says where a schema constraint is enforced.
 type constraintCheck string
 
 const (
-	checkedByType    constraintCheck = "type"    // the Go type rejects it on decode
-	checkedByDecoder constraintCheck = "decoder" // strict decoding rejects it
-	checkedByAgent   constraintCheck = "agent"   // agent.Conn rejects the request (agent/validate.go)
+	checkedByType    constraintCheck = "type"
+	checkedByDecoder constraintCheck = "decoder"
+	checkedByAgent   constraintCheck = "agent"
 	notChecked       constraintCheck = "none"
 )
 
-// constraintInventory lists every value constraint of the schema (minItems,
-// minimum, maximum, minLength, maxLength, propertyNames, string formats),
-// an input that violates only that constraint, and where the SDK checks it.
-// TestCodegenConstraintInventory checks that the list is complete and that
-// strict decoding behaves as listed.
 var constraintInventory = []struct {
 	path   string
 	target func() any
@@ -1407,7 +1305,7 @@ var constraintInventory = []struct {
 	{"contentEncoding $defs.BlobResourceContents.properties.blob", func() any { return new(BlobResourceContents) }, `{"uri":"file:///a","blob":"not base64!"}`, notChecked},
 	{"contentEncoding $defs.TerminalOutput.properties.data", func() any { return new(TerminalOutput) }, `{"data":"not base64!"}`, notChecked},
 	{"contentEncoding $defs.TerminalOutputChunk.properties.data", func() any { return new(TerminalOutputChunk) }, `{"terminalId":"t","data":"not base64!"}`, notChecked},
-	// Unstable.
+
 	{"format $defs.ProviderCurrentConfig.properties.baseUrl", func() any { return new(ProviderCurrentConfig) }, `{"apiType":"openai","baseUrl":"not a uri"}`, notChecked},
 	{"format $defs.SetProviderRequest.properties.baseUrl", func() any { return new(SetProviderRequest) }, `{"providerId":"p","apiType":"openai","baseUrl":"not a uri"}`, notChecked},
 	{"minimum $defs.Usage.properties.totalTokens", func() any { return new(Usage) }, `{"totalTokens":-1,"inputTokens":1,"outputTokens":1}`, checkedByType},
@@ -1419,11 +1317,6 @@ var constraintInventory = []struct {
 	{"minItems $defs.PromptSuggestion.properties.prompt", func() any { return new(PromptSuggestion) }, `{"prompt":[]}`, checkedByDecoder},
 }
 
-// TestCodegenConstraintInventory checks that constraintInventory names
-// every value constraint of the schema, and that strict decoding rejects
-// exactly the inputs listed as checked by the type or the decoder. It is
-// an inventory, not a judgment: see the regression tests below for the
-// constraints that matter.
 func TestCodegenConstraintInventory(t *testing.T) {
 	t.Parallel()
 	schema := loadCodegenSchema(t)
@@ -1441,7 +1334,7 @@ func TestCodegenConstraintInventory(t *testing.T) {
 					continue
 				}
 				if _, isSchema := value.(map[string]any); isSchema && keyword != "propertyNames" {
-					continue // a property with this name, not a constraint
+					continue
 				}
 				if !listed[keyword+" "+path] {
 					t.Errorf("constraint %s %s is not in constraintInventory", keyword, path)
@@ -1472,16 +1365,6 @@ func TestCodegenConstraintInventory(t *testing.T) {
 	}
 }
 
-// TestCodegenElicitationScope checks that an elicitation names exactly one
-// scope: a session (optionally a tool call) or a request.
-//
-// Regression (spec review 2026-12-02). Before the fix: CreateElicitationRequest decodes and encodes with no scope, or with
-// both scopes; the generator merges the oneOf alternatives as optional
-// fields and drops their required members and propertyNames.
-// Schema: $defs.ElicitationFormMode.oneOf, $defs.ElicitationUrlMode.oneOf,
-// $defs.CreateElicitationRequest.anyOf.2.oneOf, $defs.ElicitationSessionScope
-// (required sessionId, propertyNames not requestId), $defs.ElicitationRequestScope
-// (required requestId, propertyNames not sessionId or toolCallId).
 func TestCodegenElicitationScope(t *testing.T) {
 	t.Parallel()
 	const form = `"mode":"form","message":"m","requestedSchema":{"type":"object","properties":{}}`
@@ -1521,18 +1404,6 @@ func TestCodegenElicitationScope(t *testing.T) {
 	}
 }
 
-// TestCodegenZeroValueEncodeDecodes encodes the zero value of every
-// generated struct. When the encoder accepts it, strict decoding must
-// accept the result: encoding must not write JSON the decoder rejects.
-//
-// Regression (spec review 2026-12-02). Before the fix: a required closed enum is written as "" when it is zero, and the
-// decoder rejects "": ElicitationSchema{} encodes {"type":"",...}. The
-// encode-time checks cover required unions and raw values only.
-// Schema: $defs.ElicitationSchema.properties.type ($defs.ElicitationSchemaType,
-// a closed oneOf with the single value "object").
-//
-// Regression (spec review 2026-12-02). Before the fix: EmbeddedResource{} encodes {"resource":null}; see
-// TestCodegenRequiredManualUnionOnEncode.
 func TestCodegenZeroValueEncodeDecodes(t *testing.T) {
 	t.Parallel()
 	seen := map[reflect.Type]bool{}
@@ -1552,17 +1423,6 @@ func TestCodegenZeroValueEncodeDecodes(t *testing.T) {
 	}
 }
 
-// TestCodegenRequiredManualUnionOnEncode checks that a required member of
-// a hand-written union type is checked on encode, like a generated union.
-//
-// Regression (spec review 2026-12-02). Before the fix: requiredChecks in internal/cmd/acpgen/emit.go looks up manualDefs by
-// the Go type name ("ResourceContents"), but manualDefs is keyed by the
-// $def name ("EmbeddedResourceResource"), so EmbeddedResource.validate has
-// no nil check and a nil Resource is written as null, which the decoder
-// rejects. (MultiSelectItems works only because its Go and $def names are
-// the same.)
-// Schema: $defs.EmbeddedResource.required ["resource"],
-// $defs.EmbeddedResource.properties.resource ($ref EmbeddedResourceResource).
 func TestCodegenRequiredManualUnionOnEncode(t *testing.T) {
 	t.Parallel()
 	var block ContentBlock = &EmbeddedResource{}
@@ -1575,14 +1435,6 @@ func TestCodegenRequiredManualUnionOnEncode(t *testing.T) {
 	}
 }
 
-// TestCodegenOtherVariantEncode checks that an Other<Union> value is not
-// written when the decoder would not read it back as the same value.
-//
-// Regression (spec review 2026-12-02). Before the fix: marshalOther writes Raw (or {tag: Type}) without checking that Type
-// is unknown and that Raw carries the same tag, so a known tag is written
-// without its required members and the decoder rejects the message.
-// Schema: $defs.ContentBlock.anyOf.5 and $defs.SessionUpdate.anyOf.24 (the
-// "other" variants have not: {anyOf: [known tags]}).
 func TestCodegenOtherVariantEncode(t *testing.T) {
 	t.Parallel()
 	values := map[string]any{
@@ -1607,14 +1459,6 @@ func TestCodegenOtherVariantEncode(t *testing.T) {
 	}
 }
 
-// TestCodegenErrorDataRule checks the schema rule that code -32022 has
-// data of type UnsupportedProtocolVersionErrorData, on encode and decode.
-//
-// Regression (spec review 2026-12-02). Before the fix: Error has no MarshalJSONTo, so {code:-32022} without data encodes
-// although the decoder rejects it, and the decoder accepts any data value
-// for -32022 instead of an UnsupportedProtocolVersionErrorData object.
-// Schema: $defs.Error.if / $defs.Error.then (required data, data $ref
-// UnsupportedProtocolVersionErrorData).
 func TestCodegenErrorDataRule(t *testing.T) {
 	t.Parallel()
 	if encoded, err := Marshal(&Error{Code: ErrorCodeUnsupportedProtocolVersion, Message: "m"}); err == nil {
@@ -1633,33 +1477,15 @@ func TestCodegenErrorDataRule(t *testing.T) {
 	}
 }
 
-// TestCodegenErrorCodeRange checks that an error code outside the int32
-// range of the schema does not turn into a different, known code.
-//
-// Regression (spec review 2026-12-02). Before the fix: fromRPCError converts the int64 code of the JSON-RPC runtime with
-// ErrorCode(code), which truncates to int32: code 4294934694 (2^32-32602)
-// becomes -32602, so errors.Is(err, ErrorCodeInvalidParams) is true.
-// Schema: $defs.ErrorCode (every alternative has format int32).
 func TestCodegenErrorCodeRange(t *testing.T) {
 	t.Parallel()
-	// The conversion of a JSON-RPC error is tested in internal/acprpc.
+
 	var decoded Error
 	if decodeStrict(`{"code":4294934694,"message":"m"}`, &decoded) == nil {
 		t.Errorf("the Error decoder accepted an out-of-range code: %d", decoded.Code)
 	}
 }
 
-// TestCodegenNullItems checks that strict decoding rejects null where the
-// schema has no null: array items and map values.
-//
-// Regression (spec review 2026-12-02). Before the fix: the union unmarshalers decode null as a nil interface in every
-// position, so [null] in a union array and null map values decode without
-// error (and nil items encode as null); null items of string arrays decode
-// as "".
-// Schema: $defs.PromptRequest.properties.prompt.items ($ref ContentBlock),
-// $defs.ElicitationSchema.properties.properties.additionalProperties ($ref
-// ElicitationPropertySchema), $defs.McpServerStdio.properties.args.items
-// (type string).
 func TestCodegenNullItems(t *testing.T) {
 	t.Parallel()
 	inputs := map[string]func() any{
@@ -1678,15 +1504,6 @@ func TestCodegenNullItems(t *testing.T) {
 	}
 }
 
-// TestCodegenMinItems checks the minItems constraints that decide whether a
-// message can be acted on: a permission request needs an option to select,
-// and a select option needs a value.
-//
-// Regression (spec review 2026-12-02). Before the fix: RequestPermissionRequest{} encodes "options":[] and decodes it, and
-// a select option with an empty options list encodes and decodes; the
-// generator does not emit minItems checks.
-// Schema: $defs.RequestPermissionRequest.properties.options (minItems 1),
-// $defs.SessionConfigSelectOptions.anyOf.0 and .anyOf.1 (minItems 1).
 func TestCodegenMinItems(t *testing.T) {
 	t.Parallel()
 	if err := decodeStrict(`{"sessionId":"s","title":"t","options":[]}`, new(RequestPermissionRequest)); err == nil {
@@ -1705,14 +1522,6 @@ func TestCodegenMinItems(t *testing.T) {
 	}
 }
 
-// TestCodegenResourceContentsAnyOf checks that an embedded resource with
-// both text and blob decodes: the schema is an anyOf, and such an object
-// matches the text alternative (both official SDKs pick the first match).
-//
-// Regression (spec review 2026-12-02). Before the fix: unmarshalResourceContents requires exactly one of text and blob and
-// rejects a schema-valid object.
-// Schema: $defs.EmbeddedResourceResource (anyOf TextResourceContents,
-// BlobResourceContents; neither forbids additional properties).
 func TestCodegenResourceContentsAnyOf(t *testing.T) {
 	t.Parallel()
 	var contents ResourceContents
@@ -1721,16 +1530,6 @@ func TestCodegenResourceContentsAnyOf(t *testing.T) {
 	}
 }
 
-// TestCodegenConflictFieldType checks that the per-variant type of a
-// flattened field that conflicts between variants is checked on decode.
-// The field is raw JSON; this test is about validation only.
-//
-// Regression (spec review 2026-12-02). Before the fix: strict decoding accepts a boolean option whose currentValue is a
-// string and an "id" request whose value is a boolean; the typed helpers
-// then report no value.
-// Schema: $defs.SessionConfigBoolean.properties.currentValue (boolean),
-// $defs.SessionConfigSelect.properties.currentValue (SessionConfigValueId),
-// $defs.SetSessionConfigOptionRequest.anyOf.0.properties.value.
 func TestCodegenConflictFieldType(t *testing.T) {
 	t.Parallel()
 	inputs := map[string]func() any{

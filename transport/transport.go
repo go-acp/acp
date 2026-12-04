@@ -1,11 +1,3 @@
-// Package transport has the transports of ACP over byte streams: one
-// JSON-RPC message per line, over any stream ([NewStream]), over standard
-// input and output for an Agent ([Stdio]), and to an Agent subprocess for
-// a Client ([StartCommand]). [Pipe] connects a Client and an Agent in one
-// process.
-//
-// A transport that frames messages itself, such as one over WebSocket,
-// implements acp.Transport directly.
 package transport
 
 import (
@@ -21,24 +13,12 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// DefaultMaxMessageSize is the default limit for one incoming message: 64
-// MiB.
 const DefaultMaxMessageSize = jsonrpc.DefaultMaxMessageSize
 
-// StreamOptions configures a stream transport. The zero value, or nil,
-// gives the defaults.
 type StreamOptions struct {
-	// MaxMessageSize limits one incoming message, in bytes, not counting
-	// its line ending. A longer line is dropped, and ReadMessage returns
-	// an error that matches acp.ErrMessageTooLarge. Zero means
-	// DefaultMaxMessageSize.
 	MaxMessageSize int
 }
 
-// NewStream returns a transport over a byte stream that carries one
-// JSON-RPC message per line, as the stdio transport of ACP defines. Lines
-// end with "\n" or "\r\n"; blank lines are skipped. Close closes stream,
-// and it must interrupt a blocked Read and Write of stream.
 func NewStream(stream io.ReadWriteCloser, options *StreamOptions) acp.Transport {
 	return newStream(stream, options)
 }
@@ -51,19 +31,10 @@ func newStream(stream io.ReadWriteCloser, options *StreamOptions) *jsonrpc.Strea
 	return framed
 }
 
-// Stdio returns the transport of an Agent that a Client launched
-// as a subprocess: the Agent reads standard input and writes standard
-// output. Write logs to standard error, never to standard output.
-//
-// Close closes standard output and makes Read return io.EOF at once. A
-// read of standard input that blocks cannot be interrupted, so it stays in
-// a goroutine until the input has data or ends, which is harmless in a
-// process that exits after Close.
 func Stdio(options *StreamOptions) acp.Transport {
 	return newStream(&stdioStream{chunks: make(chan stdioChunk), closed: make(chan struct{})}, options)
 }
 
-// stdioStream is standard input and output as one byte stream.
 type stdioStream struct {
 	startOnce sync.Once
 	closeOnce sync.Once
@@ -78,8 +49,6 @@ type stdioChunk struct {
 	err  error
 }
 
-// readLoop reads standard input in its own goroutine, so that Read can
-// return when the transport is closed.
 func (t *stdioStream) readLoop() {
 	buffer := make([]byte, 64<<10)
 	for {
@@ -118,7 +87,6 @@ func (*stdioStream) Write(data []byte) (int, error) {
 	return os.Stdout.Write(data)
 }
 
-// Close closes standard output and ends Read.
 func (t *stdioStream) Close() error {
 	var err error
 	t.closeOnce.Do(func() {
@@ -128,23 +96,14 @@ func (t *stdioStream) Close() error {
 	return err
 }
 
-// DefaultShutdownGrace is how long Command.Close waits for the
-// Agent to exit after it closes the Agent's standard input.
 const DefaultShutdownGrace = 5 * time.Second
 
-// CommandOptions configures a Command. The zero value, or nil, gives the
-// defaults.
 type CommandOptions struct {
-	// ShutdownGrace is how long Close waits for the process to exit before
-	// it kills it. Zero means DefaultShutdownGrace.
 	ShutdownGrace time.Duration
-	// MaxMessageSize limits one message from the Agent, as
-	// [StreamOptions.MaxMessageSize] does.
+
 	MaxMessageSize int
 }
 
-// Command is the Client side of the stdio transport: an acp.Transport to
-// an Agent that runs as a subprocess.
 type Command struct {
 	command       *exec.Cmd
 	stdin         io.WriteCloser
@@ -156,9 +115,6 @@ type Command struct {
 	closeErr  error
 }
 
-// StartCommand starts command with pipes for its standard input and
-// output. The command's Stderr is left as the caller set it; nil discards
-// the Agent's logs.
 func StartCommand(command *exec.Cmd, options *CommandOptions) (*Command, error) {
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -179,34 +135,24 @@ func StartCommand(command *exec.Cmd, options *CommandOptions) (*Command, error) 
 	return transport, nil
 }
 
-// ReadMessage reads the next line of the Agent's standard output.
 func (t *Command) ReadMessage() (jsontext.Value, error) {
 	return t.stream.ReadMessage()
 }
 
-// WriteMessage writes a line to the Agent's standard input.
 func (t *Command) WriteMessage(message jsontext.Value) error {
 	return t.stream.WriteMessage(message)
 }
 
-// commandStream is the byte stream of a Command: the Agent's
-// standard output and input. Its Close is not used: Command.Close
-// ends the process.
 type commandStream struct{ transport *Command }
 
 func (s *commandStream) Read(data []byte) (int, error)  { return s.transport.stdout.Read(data) }
 func (s *commandStream) Write(data []byte) (int, error) { return s.transport.stdin.Write(data) }
 func (s *commandStream) Close() error                   { return s.transport.Close() }
 
-// Close ends the connection as the stdio transport describes: it closes
-// the Agent's standard input, waits for the process to exit, and kills it
-// after the grace period. It returns nil when the process exits on its
-// own, even with a non-zero status.
 func (t *Command) Close() error {
 	t.closeOnce.Do(func() {
 		_ = t.stdin.Close()
-		// The exit status does not matter here: an Agent that exits after
-		// its input closed has shut down as the spec describes.
+
 		exited := make(chan struct{})
 		go func() {
 			_ = t.command.Wait()
@@ -233,19 +179,10 @@ func (t *Command) Close() error {
 	return t.closeErr
 }
 
-// Process returns the Agent process.
 func (t *Command) Process() *os.Process {
 	return t.command.Process
 }
 
-// Pipe returns two connected in-memory transports, as net.Pipe does for
-// network connections: a message that one end writes, the other end
-// reads. There is no buffer and no framing: WriteMessage waits until the
-// other end reads the message. Close of either end ends both: ReadMessage
-// returns io.EOF, and WriteMessage returns io.ErrClosedPipe.
-//
-// Use it to run a Client and an Agent in one process, for example in
-// tests.
 func Pipe() (client, agent acp.Transport) {
 	shared := &pipeShared{done: make(chan struct{})}
 	toAgent, toClient := make(chan jsontext.Value), make(chan jsontext.Value)

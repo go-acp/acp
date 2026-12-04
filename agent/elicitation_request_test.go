@@ -11,10 +11,9 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// loginElicitationAgent runs a request-scoped elicitation in Login.
 type loginElicitationAgent struct {
 	*testAgent
-	// login runs in Login with its context.
+
 	login func(ctx context.Context) error
 }
 
@@ -54,14 +53,6 @@ func newLoginElicitationClient(t *testing.T, login func(conn Conn, ctx context.C
 	return clientConn
 }
 
-// A request-scoped elicitation from Login names the login request and no
-// session. When Login answers while the elicitation is pending, the SDK
-// sends $/cancel_request for it before the login response.
-//
-// elicitation.mdx: requestId "MUST be the ID of a Client-to-Agent request
-// on the same connection that the Agent has not yet responded to", and "The
-// Agent MUST cancel any pending request-scoped elicitations before it
-// responds to their request."
 func TestRequestScopedElicitation(t *testing.T) {
 	t.Parallel()
 	t.Run("answered", func(t *testing.T) {
@@ -104,7 +95,7 @@ func TestRequestScopedElicitation(t *testing.T) {
 				_, err := conn.CreateElicitation(ctx, formRequest())
 				errs <- err
 			}()
-			// Answer the login while the elicitation is pending.
+
 			<-sent
 			return nil
 		})

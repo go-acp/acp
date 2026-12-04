@@ -12,11 +12,6 @@ import (
 	"sync"
 )
 
-// The union codecs are type-specific marshalers and unmarshalers. They are
-// added to the options of every marshal and unmarshal call that starts at
-// a generated type. Two unmarshaler sets with the same content exist: the
-// pointer identity of the set in the options tells a decoder whether
-// strict decoding is on.
 var (
 	codecsOnce          sync.Once
 	unionMarshalers     *json.Marshalers
@@ -33,7 +28,6 @@ func loadCodecs() {
 	})
 }
 
-// marshalOptions adds the union marshalers to opts.
 func marshalOptions(opts json.Options) json.Options {
 	loadCodecs()
 	if current, ok := json.GetOption(opts, json.WithMarshalers); ok && current == unionMarshalers {
@@ -42,8 +36,6 @@ func marshalOptions(opts json.Options) json.Options {
 	return json.JoinOptions(opts, json.WithMarshalers(unionMarshalers))
 }
 
-// unmarshalOptions adds the union unmarshalers to opts, and reports whether
-// strict decoding is on.
 func unmarshalOptions(opts json.Options) (json.Options, bool) {
 	loadCodecs()
 	current, ok := json.GetOption(opts, json.WithUnmarshalers)
@@ -56,9 +48,6 @@ func unmarshalOptions(opts json.Options) (json.Options, bool) {
 	return json.JoinOptions(opts, json.WithUnmarshalers(lenientUnmarshalers)), false
 }
 
-// decodeOptions returns the options for decoding a message. Strict
-// decoding turns off the lenient decoding that the schema allows with
-// x-deserialize-default-on-error and x-deserialize-skip-invalid-items.
 func decodeOptions(strict bool) json.Options {
 	loadCodecs()
 	if strict {
@@ -67,7 +56,6 @@ func decodeOptions(strict bool) json.Options {
 	return json.WithUnmarshalers(lenientUnmarshalers)
 }
 
-// validator reports whether a JSON value decodes as one Go type.
 type validator func(value jsontext.Value, opts json.Options) error
 
 func validateAs[T any](value jsontext.Value, opts json.Options) error {
@@ -75,60 +63,43 @@ func validateAs[T any](value jsontext.Value, opts json.Options) error {
 	return json.Unmarshal(value, &target, opts)
 }
 
-// objectSpec describes the decoding rules of a generated struct.
 type objectSpec struct {
 	name string
-	// required are members that must be present and not null.
+
 	required []string
-	// forbidden are members that must not be present (propertyNames).
+
 	forbidden []string
-	// minItems are array members with a minimum number of items.
+
 	minItems map[string]int
-	// nonNullItems are array and object members whose items must not be
-	// null.
+
 	nonNullItems []string
-	// lenient are members that are left out when they do not decode.
+
 	lenient map[string]validator
-	// skipInvalidItems are array members whose items are left out when
-	// they do not decode.
+
 	skipInvalidItems map[string]validator
-	// oneOf are groups of alternatives. Exactly one alternative of each
-	// group must match.
+
 	oneOf [][]*alternativeSpec
-	// dependencies are members that require other members when present
-	// (an if/then of the schema).
+
 	dependencies []memberDependency
-	// tagField and variants give the rules for each value of a flattened
-	// discriminator. other has the rules for a value that variants does not
-	// name, or is nil.
+
 	tagField string
 	variants map[string]variantSpec
 	other    *variantSpec
 }
 
-// memberDependency is a member that requires other members: when member is
-// present, each member of requires must be present too.
 type memberDependency struct {
 	member   string
 	requires []string
 }
 
-// variantSpec has the rules of one variant of a discriminated object.
 type variantSpec struct {
-	// required are members that must be present and not null.
 	required []string
-	// members check the type of members whose Go field does not, because
-	// the type depends on the variant.
+
 	members map[string]validator
-	// oneOf are groups of alternatives, as in objectSpec.
+
 	oneOf [][]*alternativeSpec
 }
 
-// alternativeSpec is an alternative of a oneOf: it matches when its
-// required members are present and its forbidden members are not.
-//
-// In all rules, a member with the value null counts as absent, as for
-// required members: the schema says that omitted and null are equivalent.
 type alternativeSpec struct {
 	name      string
 	required  []string
@@ -163,8 +134,7 @@ func unmarshalObject(dec *jsontext.Decoder, value any, spec *objectSpec) error {
 	case checkErr == nil:
 		var saved reflect.Value
 		if lenient {
-			// Keep the destination as it was: decoding merges into it, and a
-			// failed attempt may have changed some fields.
+
 			saved = reflect.New(reflect.TypeOf(value).Elem())
 			saved.Elem().Set(reflect.ValueOf(value).Elem())
 		}
@@ -176,8 +146,7 @@ func unmarshalObject(dec *jsontext.Decoder, value any, spec *objectSpec) error {
 	case !lenient:
 		return fmt.Errorf("acp: %s: %w", spec.name, checkErr)
 	}
-	// Lenient decoding: leave out what does not decode and try again. This
-	// only costs extra work for a message that needs it.
+
 	repaired, repairErr := repairObject(raw, spec, opts)
 	if repairErr != nil {
 		return fmt.Errorf("acp: %s: %w", spec.name, repairErr)
@@ -188,9 +157,6 @@ func unmarshalObject(dec *jsontext.Decoder, value any, spec *objectSpec) error {
 	return json.Unmarshal(repaired, value, opts)
 }
 
-// checkObject checks the rules of spec that the Go types do not check:
-// required and forbidden members, minItems, null items, the rules of the
-// discriminator value, oneOf groups, and member dependencies.
 func checkObject(raw jsontext.Value, spec *objectSpec, opts json.Options) error {
 	if !spec.hasRules() {
 		return nil
@@ -260,9 +226,6 @@ func checkObject(raw jsontext.Value, spec *objectSpec, opts json.Options) error 
 	return nil
 }
 
-// checkMember checks the minItems and null item rules of one member. A
-// value that is not an array or an object has no items: its type is the
-// job of the Go type.
 func (spec *objectSpec) checkMember(name string, value jsontext.Value) error {
 	minimum, hasMinimum := spec.minItems[name]
 	nonNull := slices.Contains(spec.nonNullItems, name)
@@ -282,7 +245,6 @@ func (spec *objectSpec) checkMember(name string, value jsontext.Value) error {
 	return nil
 }
 
-// typedByVariant reports whether a variant checks the type of a member.
 func (spec *objectSpec) typedByVariant(name string) bool {
 	for _, variant := range spec.variants {
 		if _, ok := variant.members[name]; ok {
@@ -296,8 +258,6 @@ func (spec *objectSpec) typedByVariant(name string) bool {
 	return false
 }
 
-// countItems returns the number of items of a JSON array, or of members of
-// a JSON object, and whether one of them is null.
 func countItems(value jsontext.Value) (int, bool, error) {
 	kind := value.Kind()
 	decoder := jsontext.NewDecoder(bytes.NewReader(value))
@@ -320,8 +280,6 @@ func countItems(value jsontext.Value) (int, bool, error) {
 	return count, hasNull, nil
 }
 
-// checkObject checks a JSON object against the rules of a variant. It is
-// used for the fallback variant of a union, whose Go type is raw JSON.
 func (variant *variantSpec) checkObject(raw jsontext.Value, opts json.Options) error {
 	present := map[string]bool{}
 	var typed map[string]jsontext.Value
@@ -344,9 +302,6 @@ func (variant *variantSpec) checkObject(raw jsontext.Value, opts json.Options) e
 	return variant.check(present, typed, opts)
 }
 
-// check checks the rules of a variant against the members of an object:
-// present has the names of the members that are not null, and typed has
-// the values of the members whose type the variant checks.
 func (variant *variantSpec) check(present map[string]bool, typed map[string]jsontext.Value, opts json.Options) error {
 	for _, name := range variant.required {
 		if !present[name] {
@@ -374,7 +329,6 @@ func checkForbidden(present map[string]bool, forbidden []string) error {
 	return nil
 }
 
-// checkOneOf checks that exactly one alternative of each group matches.
 func checkOneOf(present map[string]bool, groups [][]*alternativeSpec) error {
 	for _, group := range groups {
 		var matched []string
@@ -408,8 +362,6 @@ func (alternative *alternativeSpec) matches(present map[string]bool) bool {
 	return true
 }
 
-// exactlyOne reports whether exactly one of the conditions is true. The
-// generated validate methods use it for oneOf groups.
 func exactlyOne(conditions ...bool) bool {
 	count := 0
 	for _, condition := range conditions {
@@ -420,14 +372,10 @@ func exactlyOne(conditions ...bool) bool {
 	return count == 1
 }
 
-// isAbsent reports whether a raw member is empty or null, which the
-// decoder treats as absent.
 func isAbsent(value jsontext.Value) bool {
 	return len(value) == 0 || value.Kind() == 'n'
 }
 
-// hasNilItem reports whether a slice of a union type has a nil item, which
-// encodes as null.
 func hasNilItem[E any](items []E) bool {
 	for _, item := range items {
 		if any(item) == nil {
@@ -437,7 +385,6 @@ func hasNilItem[E any](items []E) bool {
 	return false
 }
 
-// hasNilValue reports whether a map of a union type has a nil value.
 func hasNilValue[V any](values map[string]V) bool {
 	for _, value := range values {
 		if any(value) == nil {
@@ -447,9 +394,6 @@ func hasNilValue[V any](values map[string]V) bool {
 	return false
 }
 
-// repairObject leaves out the lenient members that do not decode or break
-// a member rule, and the items of skipInvalidItems arrays that do not
-// decode or are null where null is not allowed.
 func repairObject(raw jsontext.Value, spec *objectSpec, opts json.Options) (jsontext.Value, error) {
 	var output bytes.Buffer
 	encoder := jsontext.NewEncoder(&output)
@@ -520,7 +464,6 @@ func filterItems(raw jsontext.Value, itemValidator validator, nonNull bool, opts
 	return jsontext.Value(bytes.TrimSpace(output.Bytes())), dropped, nil
 }
 
-// eachMember calls fn for each member of a JSON object, in order.
 func eachMember(raw jsontext.Value, fn func(name string, value jsontext.Value) error) error {
 	decoder := jsontext.NewDecoder(bytes.NewReader(raw))
 	token, err := decoder.ReadToken()
@@ -547,8 +490,6 @@ func eachMember(raw jsontext.Value, fn func(name string, value jsontext.Value) e
 	return nil
 }
 
-// readTagged reads a JSON object and its string discriminator. For a JSON
-// null it returns a nil raw value.
 func readTagged(dec *jsontext.Decoder, tagField string) (jsontext.Value, string, error) {
 	raw, err := dec.ReadValue()
 	if err != nil {
@@ -582,7 +523,6 @@ func readTagged(dec *jsontext.Decoder, tagField string) (jsontext.Value, string,
 	return raw, tag, nil
 }
 
-// marshalVariant writes a variant struct with its discriminator first.
 func marshalVariant(enc *jsontext.Encoder, tagField, tag string, variant any) error {
 	encoded, err := json.Marshal(variant, marshalOptions(enc.Options()))
 	if err != nil {
@@ -591,8 +531,6 @@ func marshalVariant(enc *jsontext.Encoder, tagField, tag string, variant any) er
 	return writeTagged(enc, tagField, tag, encoded)
 }
 
-// marshalNested writes a variant that is itself a union, with the outer
-// discriminator first.
 func marshalNested(enc *jsontext.Encoder, tagField, tag string, marshalInner func(*jsontext.Encoder) error) error {
 	var buffer bytes.Buffer
 	inner := jsontext.NewEncoder(&buffer, marshalOptions(enc.Options()))
@@ -602,8 +540,6 @@ func marshalNested(enc *jsontext.Encoder, tagField, tag string, marshalInner fun
 	return writeTagged(enc, tagField, tag, bytes.TrimSpace(buffer.Bytes()))
 }
 
-// checkVariant reports a typed nil pointer in a union value: the encoder
-// cannot write its discriminator or its members.
 func checkVariant(union string, value any) error {
 	if value == nil {
 		return nil
@@ -614,11 +550,6 @@ func checkVariant(union string, value any) error {
 	return nil
 }
 
-// marshalOther writes an unknown variant: its raw object when it has one,
-// otherwise an object with only the discriminator. It fails when the
-// decoder would not read the result back as the same unknown variant: for
-// a known tag, a raw object with another tag, or a raw object without the
-// members that the fallback variant of the schema requires.
 func marshalOther(enc *jsontext.Encoder, union, tagField, tag string, raw jsontext.Value, knownTags []string, spec *variantSpec) error {
 	if slices.Contains(knownTags, tag) {
 		return fmt.Errorf("acp: Other%s: %s %q is a known value; use its variant type", union, tagField, tag)
@@ -648,8 +579,6 @@ func marshalOther(enc *jsontext.Encoder, union, tagField, tag string, raw jsonte
 	return enc.WriteValue(raw)
 }
 
-// writeTagged writes the object encoded with the discriminator added as the
-// first member. A discriminator member already in encoded is dropped.
 func writeTagged(enc *jsontext.Encoder, tagField, tag string, encoded []byte) error {
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return err
@@ -675,7 +604,6 @@ func writeTagged(enc *jsontext.Encoder, tagField, tag string, encoded []byte) er
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-// unmarshalNested decodes raw with a union unmarshal function.
 func unmarshalNested(raw jsontext.Value, opts json.Options, unmarshalInner func(*jsontext.Decoder) error) error {
 	decoder := jsontext.NewDecoder(bytes.NewReader(raw), opts)
 	if err := unmarshalInner(decoder); err != nil {
@@ -687,28 +615,14 @@ func unmarshalNested(raw jsontext.Value, opts json.Options, unmarshalInner func(
 	return nil
 }
 
-// Marshal encodes a protocol value as JSON. The static type of value picks
-// the encoding, so a union value gets its discriminator:
-//
-//	var update acp.SessionUpdate = &acp.AgentMessageChunk{...}
-//	data, err := acp.Marshal(update) // {"sessionUpdate":"agent_message_chunk",...}
-//
-// json.Marshal of the same value writes no discriminator, because it sees
-// only the dynamic type. Marshal fails for a value that the decoder would
-// reject because a required member is missing.
 func Marshal[T any](value T) ([]byte, error) {
 	return json.Marshal(&value, marshalOptions(json.JoinOptions()))
 }
 
-// Unmarshal decodes JSON into a protocol value, with the lenient decoding
-// that the schema allows. Pass a pointer, for example to a SessionUpdate.
 func Unmarshal(data []byte, value any) error {
 	return json.Unmarshal(data, value, decodeOptions(false))
 }
 
-// UnmarshalStrict decodes JSON into a protocol value without the lenient
-// decoding that the schema allows, as a connection with StrictDecoding
-// does.
 func UnmarshalStrict(data []byte, value any) error {
 	return json.Unmarshal(data, value, decodeOptions(true))
 }

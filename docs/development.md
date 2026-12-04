@@ -14,7 +14,7 @@ CI runs these steps on Linux and macOS, and fails if the generated code is not c
 Tests connect a Client and an Agent in one process. The main suites:
 
 - **Spec examples.** Every JSON-RPC example of the v2 spec pages is decoded, encoded again, and compared. The examples are in `testdata/spec_examples.json`.
-- **Spec rules.** Each `spec_*_test.go` file checks the MUST and SHOULD rules of one area of the spec. Comments quote the spec text. Put a test for a spec rule in the file of its area.
+- **Spec rules.** Each `spec_*_test.go` file checks the MUST and SHOULD rules of one area of the spec. Put a test for a spec rule in the file of its area.
 - **Generated code.** Tests check the generated types against both schemas, and check that exactly the unstable items are marked `Unstable:`.
 - **State rules.** A test checks the `state` Store against the state rules of the schema.
 - **Fuzzing.** A fuzz test checks that decoding never panics and that encoding is stable.

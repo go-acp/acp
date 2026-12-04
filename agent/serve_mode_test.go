@@ -10,8 +10,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// dualAgent implements both SessionServer and PromptHandler: the entry
-// point chooses the mode.
 type dualAgent struct {
 	*servingAgent
 	prompted chan *PromptCall

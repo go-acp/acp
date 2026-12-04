@@ -18,7 +18,7 @@ func TestPipe(t *testing.T) {
 	if err := <-written; err != nil {
 		t.Fatal(err)
 	}
-	// A blocked read ends when the other end closes.
+
 	read := make(chan error, 1)
 	go func() {
 		_, err := client.ReadMessage()

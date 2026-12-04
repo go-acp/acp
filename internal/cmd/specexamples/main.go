@@ -1,10 +1,3 @@
-// Command specexamples extracts the JSON-RPC examples from the ACP v2 spec
-// pages into a test fixture.
-//
-// It reads the ```json blocks of docs/protocol/v2/*.mdx (the stable pages,
-// not draft/), keeps the ones that are JSON-RPC messages, and finds the
-// method of each response from the request with the same ID earlier in the
-// same page. The output is testdata/spec_examples.json.
 package main
 
 import (
@@ -88,7 +81,7 @@ func extract(page string) ([]example, error) {
 			continue
 		}
 		if message.JSONRPC != "2.0" {
-			// A bare session update, shown without its notification.
+
 			var update struct {
 				SessionUpdate string `json:"sessionUpdate"`
 			}
@@ -117,8 +110,6 @@ func extract(page string) ([]example, error) {
 	return examples, nil
 }
 
-// guessResultMethod finds the method of a result whose request is on
-// another page, from members that only one result type has.
 func guessResultMethod(result jsontext.Value) string {
 	var members map[string]jsontext.Value
 	if json.Unmarshal(result, &members) != nil {
@@ -133,8 +124,6 @@ func guessResultMethod(result jsontext.Value) string {
 	return ""
 }
 
-// dedent removes the common leading whitespace of the lines of an indented
-// code block in MDX.
 func dedent(block []byte) []byte {
 	lines := strings.Split(string(block), "\n")
 	prefix := -1

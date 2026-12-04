@@ -40,8 +40,6 @@ func waitPending(t *testing.T, queue *client.PermissionQueue, count int) []clien
 	}
 }
 
-// PermissionQueue keeps requests in call order, accepts one answer with
-// an option of the request, and removes a request whose context ends.
 func TestPermissionQueue(t *testing.T) {
 	t.Parallel()
 	var queue client.PermissionQueue
@@ -116,8 +114,6 @@ func (c *permissionQueueClient) RequestPermission(ctx context.Context, request *
 	return c.queue.RequestPermission(ctx, request)
 }
 
-// Through a connection: a request withdrawn with $/cancel_request leaves
-// the queue and gets the cancelled outcome; a selected option is sent.
 func TestPermissionQueueWithConnection(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newPipeTransports()
@@ -168,8 +164,7 @@ func TestPermissionQueueWithConnection(t *testing.T) {
 	}
 	send(request("p1"))
 	send(request("p2"))
-	// Each request runs in its own goroutine, so the queue can have them in
-	// either order.
+
 	pending := waitPending(t, queue, 2)
 	if pending[0].Request.Title == "p2" {
 		pending[0], pending[1] = pending[1], pending[0]

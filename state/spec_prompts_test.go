@@ -1,9 +1,5 @@
 package state
 
-// Edge cases of the prompt lifecycle page for the Client's projection.
-// Tests marked "Regression" cover a gap that
-// the spec review of 2026-12-02 found and fixed, and quote the rule.
-
 import (
 	"encoding/json/v2"
 	"testing"
@@ -11,16 +7,6 @@ import (
 	"github.com/go-acp/acp"
 )
 
-// Regression (spec review 2026-12-02). Before the fix: a state that the Store does not recognize, between running and
-// idle, makes the Store lose the end of the work: the idle that follows is
-// not counted as a completion, and IsActive is false during the custom
-// state although the spec says to show it as busy. Store.Wait on
-// Completions then never returns.
-//
-// prompt-lifecycle.mdx: "A Client that receives a state it doesn't
-// recognize MUST NOT treat it as idle or present the previous state as
-// confirmed, and shows a generic busy state until a known state arrives."
-// "When foreground work ends, the Agent MUST report idle".
 func TestSpecCustomStateThenIdleIsCompletion(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -37,14 +23,6 @@ func TestSpecCustomStateThenIdleIsCompletion(t *testing.T) {
 	}
 }
 
-// TestSpecUnknownStateRestoreIsNotCompletion: unknown stops presenting
-// running as live, and a later idle restores a known state without a
-// completion.
-//
-// prompt-lifecycle.mdx: "Clients MUST stop presenting a prior running or
-// requires_action as confirmed live activity" and "A later current-state
-// snapshot restores a known state without implying that work started or
-// ended while it was unobservable."
 func TestSpecUnknownStateRestoreIsNotCompletion(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -64,13 +42,6 @@ func TestSpecUnknownStateRestoreIsNotCompletion(t *testing.T) {
 	}
 }
 
-// TestSpecBlockedWorkCompletions: requires_action is active; work that
-// starts blocked and ends counts once; a repeated running is one interval.
-//
-// prompt-lifecycle.mdx, lifecycle examples: "Foreground work starts
-// blocked: requires_action -> running when progress resumes -> idle when
-// work ends." "Repeated snapshot: running, running or idle, idle has one
-// logical state".
 func TestSpecBlockedWorkCompletions(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -87,7 +58,7 @@ func TestSpecBlockedWorkCompletions(t *testing.T) {
 	if session.Completions != 1 || session.LastStopReason != acp.StopReasonCancelled {
 		t.Fatalf("completions %d, last %q; a repeated idle with another stop reason is not a new completion", session.Completions, session.LastStopReason)
 	}
-	// An idle without a stop reason still ends the work.
+
 	session = apply(t, &store,
 		`{"sessionUpdate":"state_update","state":"running"}`,
 		`{"sessionUpdate":"state_update","state":"idle"}`,
@@ -97,12 +68,6 @@ func TestSpecBlockedWorkCompletions(t *testing.T) {
 	}
 }
 
-// TestSpecBackgroundUnknownItemsCount: an item of an unknown type keeps the
-// list non-empty, and a later omitted list is not reported.
-//
-// prompt-lifecycle.mdx: "An item with an unknown type does not invalidate
-// the list. It still means background work is running." "If a later
-// snapshot omits it, the Client treats background work as unknown".
 func TestSpecBackgroundUnknownItemsCount(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -119,13 +84,6 @@ func TestSpecBackgroundUnknownItemsCount(t *testing.T) {
 	}
 }
 
-// TestSpecMessageMetaAndChunkMeta: a message update's _meta patches by
-// top-level key, also when it replaces content; a chunk's _meta is scoped
-// to the chunk; user messages follow the same rules as Agent messages.
-//
-// prompt-lifecycle.mdx: "A message update's top-level _meta patches the
-// message's stored metadata by top-level key, even when the same update
-// replaces content [...]. A chunk's _meta, when present, is chunk-scoped."
 func TestSpecMessageMetaAndChunkMeta(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -135,8 +93,7 @@ func TestSpecMessageMetaAndChunkMeta(t *testing.T) {
 		`{"sessionUpdate":"user_message_chunk","messageId":"u","content":{"type":"text","text":"B"},"_meta":{"chunk":2}}`,
 	)
 	message := session.UserMessages["u"]
-	// The chunk metadata is on the update, not the blocks, so the text
-	// joins.
+
 	if got := texts(message.Content); got != "AB" {
 		t.Fatalf("content %q", got)
 	}
@@ -151,7 +108,7 @@ func TestSpecMessageMetaAndChunkMeta(t *testing.T) {
 	if got := metaJSON(t, message.Meta); got != `{"b":{"y":2}}` {
 		t.Fatalf("meta %s", got)
 	}
-	// session_message: participants and content follow the patch rules.
+
 	session = apply(t, &store,
 		`{"sessionUpdate":"session_message_chunk","messageId":"s","content":{"type":"text","text":"x"}}`,
 		`{"sessionUpdate":"session_message","messageId":"s","senderSessionId":"parent","recipientSessionId":"child"}`,
@@ -172,13 +129,6 @@ func metaJSON(t *testing.T, meta acp.Meta) string {
 	return string(encoded)
 }
 
-// TestCustomStateIsBusy: a custom state is active, and an idle after it is
-// a completion also when no running came before it. The unknown state is
-// different: see TestSpecUnknownStateRestoreIsNotCompletion.
-//
-// prompt-lifecycle.mdx: "A Client that receives a state it doesn't
-// recognize MUST NOT treat it as idle [...] and shows a generic busy state
-// until a known state arrives."
 func TestCustomStateIsBusy(t *testing.T) {
 	t.Parallel()
 	var store Store

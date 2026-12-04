@@ -11,7 +11,6 @@ import (
 	"github.com/go-acp/acp/client"
 )
 
-// sessionObserver records updates with their session, in receive order.
 type sessionObserver struct {
 	mutex  sync.Mutex
 	events []string
@@ -33,10 +32,6 @@ func (*sessionObserver) ObserveRequest(string, any)            {}
 func (*sessionObserver) ObserveCall(string, any)               {}
 func (*sessionObserver) ObserveResult(string, any, any, error) {}
 
-// a known child p that the replay does not announce
-// stays held until the response. A new child c3 that p announces during
-// the request gets its replay_complete, and its live updates, from the tail
-// of Replay, before its announcement on p reaches the wire.
 func TestChildMarkerFollowsHeldAnnouncement(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -82,9 +77,6 @@ func TestChildMarkerFollowsHeldAnnouncement(t *testing.T) {
 	}
 }
 
-// a child that the handler announces after Replay
-// returned (the current subagent_update that the spec asks for) gets no
-// replay_complete, and its live updates wait for the response.
 func TestChildAnnouncedAfterReplayGetsMarker(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -93,7 +85,7 @@ func TestChildAnnouncedAfterReplayGetsMarker(t *testing.T) {
 		if err := session.Replay(ctx, []acp.SessionUpdate{&acp.AgentMessageChunk{MessageID: "old", Content: acp.Text("old")}}); err != nil {
 			return err
 		}
-		// Current state of a background child, after the parent's marker.
+
 		if err := session.Update(ctx, &acp.SubagentUpdate{SessionID: "bg", State: acp.PatchValue[acp.StateUpdate](&acp.RunningStateUpdate{})}); err != nil {
 			return err
 		}
@@ -117,9 +109,6 @@ func TestChildAnnouncedAfterReplayGetsMarker(t *testing.T) {
 	}
 }
 
-// a failed session/resume that names a child of a closed root
-// leaves a closed record for the child. After the root is resumed and
-// announces the child again, sends for the child fail.
 func TestFailedRequestLeavesNoRecord(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -156,8 +145,6 @@ func TestFailedRequestLeavesNoRecord(t *testing.T) {
 	}
 }
 
-// delegatingAgent runs each prompt as a root turn that waits for a turn of
-// a child session.
 type delegatingAgent struct {
 	*servingAgent
 	childRunning chan struct{}
@@ -187,8 +174,6 @@ func (a *delegatingAgent) ServeSession(ctx context.Context, session Session) err
 	}
 }
 
-// session/cancel on the root stops the child turn that the root
-// waits for; the child reports stopReason error, not cancelled.
 func TestChildTurnCancelledByParent(t *testing.T) {
 	t.Parallel()
 	agent := &delegatingAgent{servingAgent: &servingAgent{finished: make(chan acp.SessionID, 8)}, childRunning: make(chan struct{}, 1)}
@@ -213,9 +198,6 @@ func TestChildTurnCancelledByParent(t *testing.T) {
 	}
 }
 
-// at the end of a resume, the holds of the children that were
-// known before it are released in map order: a grandchild's update can
-// come before the held announcement on its parent.
 func TestKnownChildrenReleaseParentFirst(t *testing.T) {
 	t.Parallel()
 	wrong := 0
@@ -225,8 +207,7 @@ func TestKnownChildrenReleaseParentFirst(t *testing.T) {
 		agent.resume = func(ctx context.Context, request *acp.ResumeSessionRequest) error {
 			session := agent.conn.Session(request.SessionID)
 			live := context.Background()
-			// Live work, in the right order: root announces p, p
-			// announces c, c works.
+
 			if err := session.Update(live, &acp.SubagentUpdate{SessionID: "p"}); err != nil {
 				return err
 			}

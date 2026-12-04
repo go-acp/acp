@@ -1,8 +1,5 @@
 package agent
 
-// Edge cases for permissions, elicitation and tool call controls, from the
-// v2 spec pages tool-calls.mdx, elicitation.mdx and error.mdx.
-
 import (
 	"bufio"
 	"context"
@@ -19,8 +16,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// newRawFeatureAgent connects a client.Conn to raw lines on the Agent side and
-// completes initialize with the given Client capabilities.
 func newRawFeatureAgent(t *testing.T, handler client.Handler, capabilities *acp.ClientCapabilities) (client.Conn, *rawClient) {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
@@ -50,8 +45,6 @@ func newRawFeatureAgent(t *testing.T, handler client.Handler, capabilities *acp.
 	return clientConn, raw
 }
 
-// specElicitationClient is a client.Handler with elicitation support whose
-// behavior each test sets.
 type specElicitationClient struct {
 	nopClientHandler
 	create    func(ctx context.Context, request *acp.CreateElicitationRequest) (*acp.CreateElicitationResponse, error)
@@ -83,8 +76,6 @@ func (c *specElicitationClient) received() []*acp.CreateElicitationRequest {
 	return append([]*acp.CreateElicitationRequest(nil), c.requests...)
 }
 
-// newElicitationPair connects a test Agent to a Client that advertises the
-// given elicitation capabilities, and creates a session.
 func newElicitationPair(t *testing.T, capabilities *acp.ElicitationCapabilities, handler *specElicitationClient) (Session, client.Conn) {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
@@ -125,13 +116,6 @@ func formRequest() *acp.CreateElicitationRequest {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: Session.CreateElicitation sends a request that carries both
-// sessionId and requestId, or requestId and toolCallId.
-//
-// elicitation.mdx: "Exactly one of `sessionId` or `requestId` **MUST** be
-// present. Omit the unused field rather than sending `null`. With
-// `requestId`, the Agent **MUST NOT** send `toolCallId`." The schema's
-// ElicitationRequestScope also forbids both property names.
 func TestAgentElicitationScopeIsExclusive(t *testing.T) {
 	t.Parallel()
 	handler := new(specElicitationClient)
@@ -156,11 +140,6 @@ func TestAgentElicitationScopeIsExclusive(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: Session.CreateElicitation sends a mode that no capability can
-// advertise (a custom `_` mode), so the Client must answer -32602.
-//
-// elicitation.mdx: "Agents **MUST NOT** request a mode the Client has not
-// advertised." ElicitationCapabilities has only `form` and `url`.
 func TestAgentElicitationUnadvertisedCustomMode(t *testing.T) {
 	t.Parallel()
 	handler := new(specElicitationClient)
@@ -171,11 +150,6 @@ func TestAgentElicitationUnadvertisedCustomMode(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the SDK sends a second URL elicitation with the elicitationId of
-// one that is still outstanding on the connection.
-//
-// elicitation.mdx: "The Agent **MUST** keep each `elicitationId` unique
-// among outstanding URL elicitations on that Agent-Client connection".
 func TestAgentElicitationURLIDIsUnique(t *testing.T) {
 	t.Parallel()
 	firstSeen := make(chan struct{})
@@ -208,12 +182,6 @@ func TestAgentElicitationURLIDIsUnique(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: Session.RequestPermission sends requests that break the
-// spec's rules for options and command subjects.
-//
-// tool-calls.mdx: options "Must contain at least one option" (schema
-// minItems 1); optionId "**MUST** be unique within the request"; for
-// `type: "command"`, "`cwd` **MUST** be an absolute path".
 func TestAgentPermissionRequestValidation(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -238,12 +206,6 @@ func TestAgentPermissionRequestValidation(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the Client SDK passes a permission request with no options to the
-// handler, which answered with an option that was never offered.
-//
-// tool-calls.mdx: options "Must contain at least one option." (schema
-// minItems 1); error.mdx: "Malformed parameters and unsupported values get
-// `-32602`."
 func TestClientRejectsPermissionRequestWithoutOptions(t *testing.T) {
 	t.Parallel()
 	_, raw := newRawFeatureAgent(t, newRecorder(), nil)
@@ -253,13 +215,6 @@ func TestClientRejectsPermissionRequestWithoutOptions(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the Client SDK passes elicitation requests with an invalid scope to
-// the handler.
-//
-// elicitation.mdx: "Exactly one of `sessionId` or `requestId` **MUST** be
-// present." "With `requestId`, the Agent **MUST NOT** send `toolCallId`."
-// The schema's ElicitationFormMode is a oneOf of the session scope and the
-// request scope, so such params are invalid: -32602 (error.mdx).
 func TestClientRejectsInvalidElicitationScope(t *testing.T) {
 	t.Parallel()
 	handler := new(specElicitationClient)
@@ -287,14 +242,6 @@ func TestClientRejectsInvalidElicitationScope(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the Client SDK passes forms that no Client can render to the
-// handler, instead of answering -32602.
-//
-// elicitation.mdx: "If a Client cannot render a form, it **MUST** respond
-// with `-32602` (Invalid params), not `decline` or `cancel` ... This
-// includes ... a `required` entry with no matching property, and a
-// property that sets both `enum` and `oneOf`." Both checks are structural;
-// the SDK already answers -32602 for an unadvertised mode.
 func TestClientRejectsUnrenderableForm(t *testing.T) {
 	t.Parallel()
 	handler := new(specElicitationClient)
@@ -315,10 +262,6 @@ func TestClientRejectsUnrenderableForm(t *testing.T) {
 	}
 }
 
-// elicitation.mdx: "a Client with no `elicitation` capability (omitted or
-// `null`) responds with `-32601` ... A Client that advertised
-// `elicitation` but not the requested mode responds with `-32602`", and
-// "`{}` and `{"form":null,"url":null}` advertise no supported modes".
 func TestClientElicitationModeGating(t *testing.T) {
 	t.Parallel()
 	form := `"requestedSchema":{"type":"object","properties":{}}`
@@ -360,11 +303,6 @@ func TestClientElicitationModeGating(t *testing.T) {
 	})
 }
 
-// tool-calls.mdx: "When the Agent cancels a pending permission request with
-// `$/cancel_request` ... the Client **SHOULD** dismiss the prompt and
-// answer with the `"cancelled"` outcome"; elicitation.mdx: "A Client that
-// receives `$/cancel_request` for a pending elicitation **SHOULD** dismiss
-// it and answer with the `cancel` action." Checked on the wire.
 func TestClientAnswersCancelledRequests(t *testing.T) {
 	t.Parallel()
 	waiting := make(chan struct{}, 2)
@@ -395,9 +333,6 @@ func TestClientAnswersCancelledRequests(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: "Custom or future subject types may appear. Clients that
-// do not understand a subject **SHOULD** preserve it when proxying". The
-// handler gets the raw subject.
 func TestClientPreservesCustomPermissionSubject(t *testing.T) {
 	t.Parallel()
 	got := make(chan *acp.RequestPermissionRequest, 1)
@@ -421,10 +356,6 @@ func TestClientPreservesCustomPermissionSubject(t *testing.T) {
 	}
 }
 
-// elicitation.mdx: "Clients **MUST** ignore unknown or already-completed
-// IDs." The SDK does not track URL elicitations: it hands every
-// elicitation/complete to the handler, which must do the filtering. The
-// ElicitationHandler documentation does not say so.
 func TestClientForwardsUnknownElicitationComplete(t *testing.T) {
 	t.Parallel()
 	handler := &specElicitationClient{completed: make(chan *acp.CompleteElicitationNotification, 1)}
@@ -440,9 +371,6 @@ func TestClientForwardsUnknownElicitationComplete(t *testing.T) {
 	}
 }
 
-// tool-calls.mdx: "If no option matches, or the Agent does not understand
-// the selected kind or the outcome, it **MUST NOT** treat the response as
-// approval." A custom outcome reaches the Agent as not selected.
 func TestAgentCustomPermissionOutcomeIsNotSelected(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -465,8 +393,6 @@ func TestAgentCustomPermissionOutcomeIsNotSelected(t *testing.T) {
 	}
 }
 
-// cancellerAgent is a test Agent that implements tool call and terminal
-// cancellation and records the calls.
 type cancellerAgent struct {
 	*testAgent
 	mutex     sync.Mutex
@@ -509,15 +435,6 @@ func newCancellerHarness(t *testing.T) (*cancellerAgent, client.Conn) {
 	return agent, clientConn
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the SDK passes tool_call/cancel and terminal/cancel for a session
-// that does not exist (or was closed) to the Agent's handler, while it
-// answers -32002 itself for session/prompt and session/set_config_option.
-//
-// error.mdx: "If a session-scoped request names a session that does not
-// exist or is not active on the connection, the Agent **MUST** respond
-// with `-32002` and set `data.sessionId` to the requested ID. ... This
-// applies to `session/prompt`, `session/set_config_option`,
-// `tool_call/cancel`, and `terminal/cancel`".
 func TestCancelControlsForUnknownSession(t *testing.T) {
 	t.Parallel()
 	agent, clientConn := newCancellerHarness(t)
@@ -545,11 +462,6 @@ func TestCancelControlsForUnknownSession(t *testing.T) {
 	}
 }
 
-// subagents.mdx, restricted methods: `tool_call/cancel` and
-// `terminal/cancel` may name a child "Only while that tool call or
-// terminal advertises its own `capabilities.cancel`. The child's `cancel`
-// capability is not needed". Both reach the handler for an active session
-// and for an announced child without the child's cancel capability.
 func TestCancelControlsReachHandlerForActiveAndChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn := newCancellerHarness(t)
@@ -561,7 +473,7 @@ func TestCancelControlsReachHandlerForActiveAndChild(t *testing.T) {
 	if err := agent.conn.Session(session.SessionID).Update(ctx, &acp.SubagentUpdate{SessionID: "child"}); err != nil {
 		t.Fatal(err)
 	}
-	// A round trip so that the Agent has recorded the announcement.
+
 	if _, err := clientConn.ListSessions(ctx, &acp.ListSessionsRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -580,12 +492,6 @@ func TestCancelControlsReachHandlerForActiveAndChild(t *testing.T) {
 	}
 }
 
-// An accepted URL elicitation stays outstanding until elicitation/complete:
-// its ID cannot be used again before that. A declined one ends at once.
-//
-// elicitation.mdx: "The Agent MUST keep each elicitationId unique among
-// outstanding URL elicitations", and accept "only means consent to open
-// the URL".
 func TestAgentAcceptedURLElicitationStaysOutstanding(t *testing.T) {
 	t.Parallel()
 	handler := &specElicitationClient{create: func(_ context.Context, request *acp.CreateElicitationRequest) (*acp.CreateElicitationResponse, error) {
@@ -620,13 +526,6 @@ func TestAgentAcceptedURLElicitationStaysOutstanding(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: elicitation/complete
-// from one session, or the late release of a closed session's elicitation,
-// removes the reservation that another session now holds for the same ID.
-// The ID can then be sent twice while it is outstanding.
-//
-// elicitation.mdx: "The Agent MUST keep each elicitationId unique among
-// outstanding URL elicitations".
 func TestAgentURLElicitationReservationHasOneOwner(t *testing.T) {
 	t.Parallel()
 	handler := &specElicitationClient{create: func(context.Context, *acp.CreateElicitationRequest) (*acp.CreateElicitationResponse, error) {
@@ -652,14 +551,13 @@ func TestAgentURLElicitationReservationHasOneOwner(t *testing.T) {
 		t.Fatal("elicitation/complete from another session released the ID")
 	}
 
-	// A late release of an old reservation keeps the new one.
 	conn := internals(first.Conn())
 	old, err := conn.reserveURLElicitation("y", first.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn.mutex.Lock()
-	delete(conn.urlElicitations, "y") // as the close of the first session does
+	delete(conn.urlElicitations, "y")
 	conn.mutex.Unlock()
 	if _, err := conn.reserveURLElicitation("y", second.ID()); err != nil {
 		t.Fatal(err)

@@ -9,9 +9,6 @@ import (
 	"github.com/go-acp/acp"
 )
 
-// Plain text chunks join into one block. A block with annotations or
-// metadata, or another kind of block, stays its own block and starts a new
-// text after it. content.mdx: adjacent text blocks read as one text.
 func TestTextChunksJoin(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -39,8 +36,6 @@ func TestTextChunksJoin(t *testing.T) {
 	}
 }
 
-// Regression: the Store kept the caller's block, so an Agent that reused
-// one block for each chunk changed what the Store recorded.
 func TestChunkBlockIsCopied(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -54,8 +49,6 @@ func TestChunkBlockIsCopied(t *testing.T) {
 	}
 }
 
-// A streamed message keeps about the size of its text, not one block per
-// chunk. Before the join, 250,000 chunks of 4 bytes kept about 13 MiB.
 func TestMessageChunkMemory(t *testing.T) {
 	if testing.Short() {
 		t.Skip("measures the heap")
@@ -74,7 +67,7 @@ func TestMessageChunkMemory(t *testing.T) {
 		t.Fatalf("text length %d", len(text))
 	}
 	runtime.KeepAlive(&store)
-	// The buffer of a growing text keeps at most about twice the text.
+
 	if kept > 4<<20 {
 		t.Errorf("the Store keeps %d bytes for 1 MB of text", kept)
 	}
@@ -94,13 +87,13 @@ func TestMaxTerminalOutput(t *testing.T) {
 	if got := string(before.Terminals["t"].Output); got != "0123456" {
 		t.Errorf("the copy changed to %q", got)
 	}
-	// An output snapshot is bounded too, and restarts the count.
+
 	store.Apply("s", &acp.TerminalUpdate{TerminalID: "t", Output: acp.PatchValue(acp.TerminalOutput{Data: encode("ABCDEFGHIJ")})})
 	terminal = store.Session("s").Terminals["t"]
 	if string(terminal.Output) != "CDEFGHIJ" || terminal.DroppedOutput != 2 {
 		t.Errorf("output %q, dropped %d; want CDEFGHIJ, 2", terminal.Output, terminal.DroppedOutput)
 	}
-	// A replay sends at most the bound.
+
 	for _, update := range store.History("s") {
 		if update, ok := update.(*acp.TerminalUpdate); ok {
 			if output, ok := update.Output.Get(); ok && output.Data != encode("CDEFGHIJ") {
@@ -114,8 +107,6 @@ func TestMaxTerminalOutput(t *testing.T) {
 	}
 }
 
-// BenchmarkMessageChunks streams 100,000 text chunks into one message. The
-// cost must grow with the text, not with its square.
 func BenchmarkMessageChunks(b *testing.B) {
 	for b.Loop() {
 		var store Store

@@ -1,20 +1,5 @@
 #!/usr/bin/env bash
 
-# Updates the pinned ACP schemas and reports what changed. The argument is
-# a schema release tag, or "main" or a commit of the upstream repository:
-# the project tracks the unreleased spec, so a commit pin is the usual case.
-#
-# It pins the stable schema (schema.json, meta.json) and the unstable schema
-# (schema.unstable.json, meta.unstable.json) of the same release or commit.
-# The protocol types are generated from the unstable schema; the stable
-# schema decides which items are marked "Unstable:".
-#
-# Usage: scripts/update-schema.sh schema-v2.0.0-beta.5
-#        scripts/update-schema.sh main
-#        scripts/update-schema.sh c2e6d27765cd1636d6ded46bf51197271621a915
-#
-# Requires: gh, git, jq, go.
-
 set -euo pipefail
 
 DIR="$(CDPATH= cd "$(dirname "${0}")/.." && pwd)"
@@ -35,8 +20,6 @@ log() {
   echo "==> ${*}" >&2
 }
 
-# defs_summary prints one line per $def, method, required member and union
-# or enum value, so that two schemas can be compared with diff.
 defs_summary() {
   local schema_path="${1}"
   jq -r '
@@ -66,7 +49,6 @@ if [[ "${NEW_REF}" == schema-* ]]; then
 commit: ${COMMIT}
 source: https://github.com/${ACP_REPOSITORY}/releases/tag/${NEW_REF}"
 else
-  # Not a release: the schema files of the repository at that commit.
   log "downloading the schema at ${COMMIT}"
   for name in "${SCHEMA_FILES[@]}"; do
     gh api "repos/${ACP_REPOSITORY}/contents/schema/v2/${name}?ref=${COMMIT}" \

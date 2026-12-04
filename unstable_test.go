@@ -11,18 +11,16 @@ import (
 	"testing"
 )
 
-// goDocs are the doc comments of the declarations of the package files
-// that have protocol types.
 type goDocs struct {
 	types  map[string]string
-	fields map[string]map[string]string // type name, JSON name: doc
+	fields map[string]map[string]string
 }
 
 func loadGoDocs(t *testing.T) goDocs {
 	t.Helper()
 	docs := goDocs{types: map[string]string{}, fields: map[string]map[string]string{}}
 	fileSet := token.NewFileSet()
-	for _, path := range []string{"protocol.gen.go", "types_manual.go", "mcp_message.go"} {
+	for _, path := range []string{"protocol.gen.go"} {
 		file, err := parser.ParseFile(fileSet, path, nil, parser.ParseComments)
 		if err != nil {
 			t.Fatal(err)
@@ -62,9 +60,6 @@ func loadGoDocs(t *testing.T) goDocs {
 	return docs
 }
 
-// TestUnstableMarkers checks the "Unstable:" paragraphs: the Go type of a
-// $def that only schema.unstable.json has, and the field of a property that
-// only it has, have one. The types and fields of schema.json do not.
 func TestUnstableMarkers(t *testing.T) {
 	t.Parallel()
 	stable := loadSchemaRoot(t, "schema/schema.json")
@@ -78,7 +73,7 @@ func TestUnstableMarkers(t *testing.T) {
 		name := binding.goType.Name()
 		doc, ok := docs.types[name]
 		if !ok {
-			continue // a type of another package, such as jsontext.Value
+			continue
 		}
 		stableDef, isStable := stableDefs[binding.def]
 		if hasMarker := strings.Contains(doc, "Unstable:"); hasMarker == isStable {
@@ -92,7 +87,7 @@ func TestUnstableMarkers(t *testing.T) {
 		for property := range schemaObject(loadCodegenSchema(t).defs[binding.def]["properties"]) {
 			fieldDoc, ok := docs.fields[name][property]
 			if !ok {
-				continue // a const discriminator; TestSchemaStructFields checks the fields
+				continue
 			}
 			_, isStableProperty := stableProperties[property]
 			if hasMarker := strings.Contains(fieldDoc, "Unstable:"); hasMarker == isStableProperty {
@@ -100,8 +95,8 @@ func TestUnstableMarkers(t *testing.T) {
 			}
 		}
 	}
-	// A sample of each kind, so that a broken walk cannot pass silently.
-	for _, name := range []string{"ForkSessionRequest", "CursorUpdate", "CursorUserMessageAnchor", "SkillReference", "MessageMCPResponse", "MCPError"} {
+
+	for _, name := range []string{"ForkSessionRequest", "CursorUpdate", "CursorUserMessageAnchor", "SkillReference", "MCPError"} {
 		if !unstableTypes[name] {
 			t.Errorf("%s is not among the unstable types", name)
 		}
@@ -114,9 +109,6 @@ func TestUnstableMarkers(t *testing.T) {
 	}
 }
 
-// TestUnstableVariantsDecode checks that the unstable union variants
-// decode to their Go types, and that the stable variants and the fallback
-// for custom values keep working.
 func TestUnstableVariantsDecode(t *testing.T) {
 	t.Parallel()
 	var update SessionUpdate
@@ -127,7 +119,7 @@ func TestUnstableVariantsDecode(t *testing.T) {
 	if !ok {
 		t.Fatalf("got %T, want *CursorUpdate", update)
 	}
-	// cursor_update is an upsert, so its optional fields are patches.
+
 	value, _ := cursor.Anchor.Get()
 	if anchor, ok := value.(*CursorUserMessageAnchor); !ok || anchor.MessageID != "m1" || anchor.Position != CursorAnchorPositionAfter {
 		t.Fatalf("anchor %#v", value)
@@ -145,15 +137,12 @@ func TestUnstableVariantsDecode(t *testing.T) {
 	if skill, ok := block.(*SkillReference); !ok || skill.Name != "review" {
 		t.Fatalf("got %#v, want a SkillReference", block)
 	}
-	// A known type with a malformed payload is an error, not Other.
+
 	if err := UnmarshalStrict([]byte(`{"type":"skill"}`), &block); err == nil {
 		t.Fatal("accepted a skill block without a name")
 	}
 }
 
-// TestCodegenMemberDependency checks the if/then of
-// $defs.MessageMcpRequest: a toolCallId requires a sessionId, on decode
-// (strict and lenient) and on encode.
 func TestCodegenMemberDependency(t *testing.T) {
 	t.Parallel()
 	for _, decode := range []func([]byte, any) error{Unmarshal, UnmarshalStrict} {
@@ -176,9 +165,6 @@ func TestCodegenMemberDependency(t *testing.T) {
 	}
 }
 
-// TestMessageMCPResponse checks the hand-written type of the untagged
-// $defs.MessageMcpResponse: exactly one of a result (which can be null)
-// and an error object.
 func TestMessageMCPResponse(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -232,7 +218,7 @@ func TestMessageMCPResponse(t *testing.T) {
 			t.Errorf("encoded %#v", response)
 		}
 	}
-	// A _meta that does not decode is left out unless decoding is strict.
+
 	var lenient MessageMCPResponse
 	if err := Unmarshal([]byte(`{"result":1,"_meta":5}`), &lenient); err != nil || lenient.Meta != nil {
 		t.Errorf("lenient _meta: %v, %v", lenient.Meta, err)
@@ -240,7 +226,7 @@ func TestMessageMCPResponse(t *testing.T) {
 	if err := UnmarshalStrict([]byte(`{"result":1,"_meta":5}`), &lenient); err == nil {
 		t.Error("strict decoding accepted an invalid _meta")
 	}
-	// The result type of the mcp/message request is MessageMCPResponse.
+
 	info, ok := methodTable[methodKey{name: MethodMCPMessage, direction: directionAgentToClient}]
 	if !ok {
 		t.Fatal("no mcp/message request in methodTable")

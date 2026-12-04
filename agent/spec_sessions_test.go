@@ -18,13 +18,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// Tests of the session lifecycle and child session rules of the v2 spec
-// pages session-setup, session-list, session-delete,
-// session-config-options and subagents. A test whose comment starts with
-// Regression (spec review 2026-12-02). Before the fix: it shows a conformance gap.
-
-// specAgentSessions is a PromptHandler Agent that records the requests that reach
-// it. Hooks replace the default answers.
 type specAgentSessions struct {
 	conn Conn
 
@@ -45,8 +38,6 @@ func (a *specAgentSessions) record(method string, sessionID acp.SessionID) {
 	a.calls = append(a.calls, method+":"+string(sessionID))
 }
 
-// called reports whether a request for method and sessionID reached the
-// Agent.
 func (a *specAgentSessions) called(method string, sessionID acp.SessionID) bool {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
@@ -117,7 +108,6 @@ func (a *specAgentSessions) CancelTerminal(_ context.Context, request *acp.Cance
 	return &acp.CancelTerminalResponse{}, nil
 }
 
-// Prompt inserts each prompt at once, unless a hook is set.
 func (a *specAgentSessions) Prompt(ctx context.Context, call *PromptCall) {
 	if a.prompt != nil {
 		a.prompt(ctx, call)
@@ -143,7 +133,6 @@ func newSpecHarness(t *testing.T, options *Options, clientOptions *client.Option
 	return agent, clientConn, recorder
 }
 
-// newSpecRawClientSessions drives a specAgentSessions with raw lines.
 func newSpecRawClientSessions(t *testing.T, agent *specAgentSessions, options *Options) *rawClient {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
@@ -169,7 +158,6 @@ func newSpecRawClientSessions(t *testing.T, agent *specAgentSessions, options *O
 	return clientConn
 }
 
-// newRootWithChild creates a root session and announces a child on it.
 func newRootWithChild(t *testing.T, agent *specAgentSessions, clientConn client.Conn, childID acp.SessionID, capabilities *acp.SubagentSessionCapabilities) acp.SessionID {
 	t.Helper()
 	ctx := testContext(t)
@@ -187,14 +175,6 @@ func newRootWithChild(t *testing.T, agent *specAgentSessions, clientConn client.
 	return session.SessionID
 }
 
-// Regression (spec review 2026-12-02). Before the fix: tool_call/cancel and terminal/cancel reach the Agent for a session
-// that is not active, without -32002.
-//
-// error.mdx, Unknown sessions: "If a session-scoped request names a session
-// that does not exist or is not active on the connection, the Agent MUST
-// respond with -32002 and set data.sessionId to the requested ID. ... This
-// applies to session/prompt, session/set_config_option, tool_call/cancel,
-// and terminal/cancel".
 func TestSpecItemCancelNeedsActiveSession(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)
@@ -210,19 +190,12 @@ func TestSpecItemCancelNeedsActiveSession(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: tool_call/cancel for a child of a closed root reaches the Agent.
-//
-// subagents.mdx, Restricted methods: "The Client can name a child in these
-// requests from the child's announcement until the child's root session
-// stops being active on the connection." Closing the parent: "After the
-// close response, the Client can no longer name the closed session's
-// descendants in requests on that connection."
 func TestSpecItemCancelForChildOfClosedRoot(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)
 	ctx := testContext(t)
 	rootID := newRootWithChild(t, agent, clientConn, "child", nil)
-	// While the root is active, the child can be named.
+
 	if _, err := clientConn.CancelToolCall(ctx, &acp.CancelToolCallRequest{SessionID: "child", ToolCallID: "call_1"}); err != nil {
 		t.Fatalf("tool_call/cancel for an announced child: %v", err)
 	}
@@ -234,14 +207,6 @@ func TestSpecItemCancelForChildOfClosedRoot(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: session/delete that names a child of a closed root runs
-// DeleteSession for the child.
-//
-// session-delete.mdx: "A child session cannot be deleted on its own.
-// Agents SHOULD reject a session/delete that names one with -32602."
-// subagents.mdx: "It SHOULD reject any other request that is not permitted
-// for a child with -32602. This includes session/close and session/delete,
-// which do not report success for a child."
 func TestSpecDeleteOfClosedChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, &Options{Capabilities: deleteCapabilities}, nil)
@@ -259,16 +224,6 @@ func TestSpecDeleteOfClosedChild(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: session/resume that names a child of a closed root runs
-// ResumeSession. The child stays in closedChildren, so the handler's
-// required state snapshot fails with ErrSessionClosed and the Client gets
-// -32603; a handler that sends nothing makes the child an active root
-// that cannot send.
-//
-// subagents.mdx, Resuming: "It MUST NOT send session/resume for a child."
-// Restricted methods: session/resume is "Not permitted", and the Agent
-// "SHOULD reject any other request that is not permitted for a child with
-// -32602".
 func TestSpecResumeOfClosedChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)
@@ -286,12 +241,6 @@ func TestSpecResumeOfClosedChild(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: session/close that names a child of a closed root gets a
-// success.
-//
-// session-setup.mdx, Closing active sessions: "A child session is the
-// exception. Agents SHOULD reject a session/close that names one with
-// -32602."
 func TestSpecCloseOfClosedChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)
@@ -305,16 +254,6 @@ func TestSpecCloseOfClosedChild(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: a ListSessions or SetConfigOption handler that returns a nil
-// response gets "result":{} on the wire, without the required list.
-// CloseSession and DeleteSession get the same treatment, which is valid
-// there because their results have no required member.
-//
-// session-list.mdx: "The Agent MUST respond with a list of sessions" and
-// "When no sessions match the criteria, the Agent MUST return an empty
-// sessions array." session-config-options.mdx: "The Agent MUST respond
-// with the complete list of all configuration options and their current
-// values".
 func TestSpecNilResponsesKeepRequiredLists(t *testing.T) {
 	t.Parallel()
 	agent := &specAgentSessions{
@@ -334,7 +273,7 @@ func TestSpecNilResponsesKeepRequiredLists(t *testing.T) {
 	if !strings.Contains(got, `"configOptions":[`) {
 		t.Errorf("session/set_config_option with a nil response: got %s, want a configOptions list", got)
 	}
-	// The SDK's own Client cannot decode that answer.
+
 	listing := &specAgentSessions{list: agent.list}
 	_, goClient, _ := newAgentHarness(t, listing, func(conn Conn) { listing.conn = conn }, nil, nil)
 	if _, err := goClient.ListSessions(testContext(t), &acp.ListSessionsRequest{}); err != nil {
@@ -342,15 +281,6 @@ func TestSpecNilResponsesKeepRequiredLists(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: an empty string cursor is lost. ListSessionsResponse.NextCursor and
-// ListSessionsRequest.Cursor are plain strings with omitzero, so "" and
-// "absent" cannot be told apart: an Agent cannot return the cursor "",
-// and a Client that receives it treats it as the end of results.
-//
-// session-list.mdx, Pagination: "Clients MUST treat a missing nextCursor
-// as the end of results. Only an omitted or null nextCursor ends the
-// results. An empty string is a valid cursor". schema.json nextCursor: "An
-// empty string is a valid cursor, not the end of results."
 func TestSpecEmptyListCursorIsKept(t *testing.T) {
 	t.Parallel()
 	var response acp.ListSessionsResponse
@@ -377,14 +307,6 @@ func TestSpecEmptyListCursorIsKept(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: BooleanValue reports a null value as a valid false, while
-// SelectValue checks the JSON kind. The decoder rejects a null value on
-// the wire, so only values built in Go reach this.
-//
-// session-config-options.mdx: "For boolean options, this MUST be a
-// boolean." and "Agents MUST reject an unknown configId or invalid value,
-// including an unsupported value type or a type that doesn't match the
-// option, with -32602 and leave the configuration unchanged."
 func TestSpecBooleanConfigValueRejectsNull(t *testing.T) {
 	t.Parallel()
 	var decoded acp.SetSessionConfigOptionRequest
@@ -401,17 +323,6 @@ func TestSpecBooleanConfigValueRejectsNull(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: for a PromptHandler Agent, session/close does not cancel the turn
-// that runs in RunTurn. RunTurn documents "session/cancel and
-// session/close cancel the context of work", and session/cancel does
-// cancel it for a PromptHandler; close skips it (stopServing returns early
-// when the Agent is not a SessionServer). The turn's final updates then
-// come after the close response, where the SDK drops them.
-//
-// session-setup.mdx: "When closing cancels active foreground work, the
-// Agent MUST send the final updates for that work and the idle
-// state_update with stopReason: "cancelled" before responding successfully
-// to session/close."
 func TestSpecCloseCancelsRunTurnOfPromptHandler(t *testing.T) {
 	t.Parallel()
 	turnDone := make(chan struct{})
@@ -434,8 +345,7 @@ func TestSpecCloseCancelsRunTurnOfPromptHandler(t *testing.T) {
 		}()
 	}
 	agent.closeHook = func(context.Context, *acp.CloseSessionRequest) {
-		// An Agent that relies on the documented cancellation waits for its
-		// turn to end, so that the final updates come before the response.
+
 		select {
 		case <-turnDone:
 			endedInClose.Store(true)
@@ -462,7 +372,6 @@ func TestSpecCloseCancelsRunTurnOfPromptHandler(t *testing.T) {
 	}
 }
 
-// deletingServingAgent is a servingAgent that implements SessionDeleter.
 type deletingServingAgent struct {
 	*servingAgent
 }
@@ -471,10 +380,6 @@ func (deletingServingAgent) DeleteSession(context.Context, *acp.DeleteSessionReq
 	return &acp.DeleteSessionResponse{}, nil
 }
 
-// The context of a deleted session ends for the handle the Agent had
-// before the delete. A delete forgets the session, so a handle fetched
-// after it is new and its context ends with the connection, as the
-// Session.Context doc says.
 func TestSpecDeletedSessionContextEnds(t *testing.T) {
 	t.Parallel()
 	agent := deletingServingAgent{&servingAgent{finished: make(chan acp.SessionID, 8)}}
@@ -503,15 +408,6 @@ func TestSpecDeletedSessionContextEnds(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: the SDK accepts a subagent_update that names its own outer
-// session, or another active root, as the child. The named root is then
-// treated as a child: the Client's prompts for it get -32602.
-//
-// subagents.mdx, Parents and nesting: "A child has one parent. A
-// subagent_update cannot move an existing session to another parent, name
-// its own outer session as the child, or create a cycle." Announcing:
-// sessionId "is unique on the connection ... The Agent MUST NOT reuse it
-// for an unrelated session."
 func TestSpecSubagentUpdateCannotNameRoot(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)
@@ -526,7 +422,7 @@ func TestSpecSubagentUpdateCannotNameRoot(t *testing.T) {
 	}
 	for _, named := range []acp.SessionID{first.SessionID, second.SessionID} {
 		if err := agent.conn.Session(first.SessionID).Update(ctx, &acp.SubagentUpdate{SessionID: named}); err != nil {
-			continue // rejected, as it should be
+			continue
 		}
 		if _, err := clientConn.Prompt(ctx, textPrompt(named, "hi")); err != nil {
 			t.Errorf("a subagent_update on %s that names the active root %s made it a child: prompt got %v", first.SessionID, named, err)
@@ -534,11 +430,6 @@ func TestSpecSubagentUpdateCannotNameRoot(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: session/list with "cwd": "" is not rejected: the SDK treats
-// the empty string as an omitted filter.
-//
-// session-list.mdx: cwd "Must be an absolute path. Agents reject a
-// relative path with -32602." Only omitted and null mean no filter.
 func TestSpecListEmptyCwdIsRejected(t *testing.T) {
 	t.Parallel()
 	agent := &specAgentSessions{}
@@ -551,11 +442,6 @@ func TestSpecListEmptyCwdIsRejected(t *testing.T) {
 	}
 }
 
-// Passing edge cases.
-
-// TestSpecSetConfigOptionSessionChecks: session/set_config_option for a
-// child gets -32602; for an unknown or closed session it gets -32002 with
-// data.sessionId. The handler does not run for any of them.
 func TestSpecSetConfigOptionSessionChecks(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)
@@ -583,8 +469,6 @@ func TestSpecSetConfigOptionSessionChecks(t *testing.T) {
 	}
 }
 
-// TestSpecDeleteOfAnnouncedChild: session/delete that names an announced
-// child of an active root gets -32602, and DeleteSession does not run.
 func TestSpecDeleteOfAnnouncedChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, &Options{Capabilities: deleteCapabilities}, nil)
@@ -598,9 +482,6 @@ func TestSpecDeleteOfAnnouncedChild(t *testing.T) {
 	}
 }
 
-// TestSpecDeleteUnknownSession: deleting a session that is not active on
-// the connection runs DeleteSession (the Agent may still hold it), and a
-// repeated delete succeeds too.
 func TestSpecDeleteUnknownSession(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, &Options{Capabilities: deleteCapabilities}, nil)
@@ -613,15 +494,12 @@ func TestSpecDeleteUnknownSession(t *testing.T) {
 	if !agent.called(acp.MethodSessionDelete, "stored") {
 		t.Error("DeleteSession did not run for a session that is not active")
 	}
-	// The connection keeps nothing for it: a prompt still gets -32002.
+
 	if _, err := clientConn.Prompt(ctx, textPrompt("stored", "hi")); !errors.Is(err, acp.ErrorCodeResourceNotFound) {
 		t.Errorf("prompt for a deleted session: got %v, want -32002", err)
 	}
 }
 
-// TestSpecMalformedReplayFrom: a malformed replayFrom gets -32602 without
-// running ResumeSession, also with lenient decoding; a custom cursor type
-// reaches the Agent, which must reject it; null means no replay.
 func TestSpecMalformedReplayFrom(t *testing.T) {
 	t.Parallel()
 	var mutex sync.Mutex
@@ -654,8 +532,7 @@ func TestSpecMalformedReplayFrom(t *testing.T) {
 	if got := clientConn.roundTrip(`{"jsonrpc":"2.0","id":20,"method":"session/resume","params":{"sessionId":"x","cwd":"/w","replayFrom":{"type":"_custom"}}}`); !strings.Contains(got, `"code":-32602`) {
 		t.Errorf("custom replayFrom: got %s, want the Agent's -32602", got)
 	}
-	// A rejected cursor sends no replay_complete: the next line is the
-	// answer to the next request.
+
 	clientConn.send(`{"jsonrpc":"2.0","id":21,"method":"session/resume","params":{"sessionId":"x","cwd":"/w","replayFrom":null}}`)
 	for {
 		line := clientConn.receive()
@@ -676,11 +553,6 @@ func TestSpecMalformedReplayFrom(t *testing.T) {
 	}
 }
 
-// TestSpecNestedChildCascade: a grandchild that a child announces is a
-// child session of the same root: the Client cannot prompt it or set its
-// options, session/cancel reaches the Agent while it advertises cancel,
-// and closing the root cancels its pending permission request before the
-// close response and ends its sends.
 func TestSpecNestedChildCascade(t *testing.T) {
 	t.Parallel()
 	permissionCtx := make(chan context.Context, 1)
@@ -743,10 +615,6 @@ func TestSpecNestedChildCascade(t *testing.T) {
 	}
 }
 
-// TestSpecNestedReplayMarkers: a replay that announces a child, which
-// announces a grandchild, sends exactly one replay_complete on each
-// session, each after the session's announcement and history, and the
-// root's state snapshot after the root's marker.
 func TestSpecNestedReplayMarkers(t *testing.T) {
 	t.Parallel()
 	agent := &specAgentSessions{}
@@ -813,9 +681,6 @@ func TestSpecNestedReplayMarkers(t *testing.T) {
 	}
 }
 
-// TestSpecResumeWithoutReplaySendsNoMarker: a resume without replayFrom
-// that announces a child sends no replay_complete, for the root or the
-// child.
 func TestSpecResumeWithoutReplaySendsNoMarker(t *testing.T) {
 	t.Parallel()
 	agent := &specAgentSessions{}
@@ -847,9 +712,6 @@ func TestSpecResumeWithoutReplaySendsNoMarker(t *testing.T) {
 	}
 }
 
-// TestSpecToolCallCancelForAnnouncedChild: tool_call/cancel and
-// terminal/cancel can name a child that does not advertise cancel; the
-// child's cancel capability is not needed.
 func TestSpecToolCallCancelForAnnouncedChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newSpecHarness(t, nil, nil)

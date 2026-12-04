@@ -9,9 +9,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// recordChildLocked registers a child session from a subagent_update sent
-// on its parent, and applies the capabilities patch. The mutex must be
-// held.
 func (c *agentConn) recordChildLocked(parent acp.SessionID, update *acp.SubagentUpdate, history bool) {
 	root := parent
 	if parentChild := c.children[parent]; parentChild != nil {
@@ -25,7 +22,7 @@ func (c *agentConn) recordChildLocked(parent acp.SessionID, update *acp.Subagent
 	c.parents[update.SessionID] = parent
 	switch {
 	case history:
-		// Replayed capabilities are historical, not current.
+
 	case update.Capabilities.IsNull():
 		child.cancel = false
 	case update.Capabilities.IsSet():
@@ -34,10 +31,6 @@ func (c *agentConn) recordChildLocked(parent acp.SessionID, update *acp.Subagent
 	}
 }
 
-// checkChildLocked checks a subagent_update before it is sent. The spec
-// says that it cannot name its own outer session, create a cycle, move a
-// child to another parent, or reuse the ID of an unrelated session. The
-// mutex must be held.
 func (c *agentConn) checkChildLocked(parent, childID acp.SessionID) error {
 	if childID == "" {
 		return errors.New("acp: subagent_update needs a sessionId")
@@ -58,8 +51,6 @@ func (c *agentConn) checkChildLocked(parent, childID acp.SessionID) error {
 	return nil
 }
 
-// rootOf returns the root session of a child session, announced or
-// closed with its root.
 func (c *agentConn) rootOf(sessionID acp.SessionID) (acp.SessionID, bool) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -72,7 +63,6 @@ func (c *agentConn) rootOf(sessionID acp.SessionID) (acp.SessionID, bool) {
 	return "", false
 }
 
-// child returns a copy of the record of an announced child session.
 func (c *agentConn) child(sessionID acp.SessionID) (childRecord, bool) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -83,9 +73,6 @@ func (c *agentConn) child(sessionID acp.SessionID) (childRecord, bool) {
 	return *record, true
 }
 
-// isChild reports whether sessionID names an announced child session,
-// also one of a closed root: the spec does not let the Client name a
-// child in session/resume, session/close or session/delete.
 func (c *agentConn) isChild(sessionID acp.SessionID) bool {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -94,9 +81,6 @@ func (c *agentConn) isChild(sessionID acp.SessionID) bool {
 	return live || closed
 }
 
-// requireActiveOrChild accepts an active session or an announced child of
-// an active root, as tool_call/cancel and terminal/cancel do. Any other
-// session gets -32002.
 func (c *agentConn) requireActiveOrChild(sessionID acp.SessionID, reply jsonrpc.Reply) bool {
 	if _, ok := c.child(sessionID); ok || c.sessionState(sessionID) == sessionActive {
 		return true

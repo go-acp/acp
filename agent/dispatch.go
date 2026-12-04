@@ -11,7 +11,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// agentDispatcher routes the Client's messages to the Agent.
 type agentDispatcher struct {
 	conn *agentConn
 }
@@ -19,7 +18,7 @@ type agentDispatcher struct {
 func (d *agentDispatcher) Notification(ctx context.Context, request *jsonrpc.Request) {
 	conn := d.conn
 	if !conn.isInitialized() {
-		// The spec says to ignore notifications before initialization.
+
 		return
 	}
 	switch {
@@ -29,8 +28,7 @@ func (d *agentDispatcher) Notification(ctx context.Context, request *jsonrpc.Req
 			conn.Logger.WarnContext(ctx, "acp: dropped a malformed session/cancel", slog.String("error", err.Error()))
 			return
 		}
-		// session/cancel for a session that is not active, or for a child
-		// that does not advertise cancel, is ignored.
+
 		if conn.sessionState(notification.SessionID) != sessionActive {
 			if child, ok := conn.child(notification.SessionID); !ok || !child.cancel {
 				return
@@ -42,8 +40,7 @@ func (d *agentDispatcher) Notification(ctx context.Context, request *jsonrpc.Req
 			handler.Cancel(ctx, notification)
 			break
 		}
-		// Withdraw the held prompts first: a prompt inserted before that
-		// is then marked, and cancelTurn cancels its turn.
+
 		conn.queue.Cancel(notification.SessionID)
 		session.cancelTurn()
 	case acprpc.IsExtensionMethod(request.Method):
@@ -109,8 +106,7 @@ func (d *agentDispatcher) Request(ctx context.Context, request *jsonrpc.Request,
 		if !conn.decodeParams(request, params, reply) {
 			return
 		}
-		// An empty cwd is present and relative; only an omitted or null
-		// cwd means no filter.
+
 		if (params.Cwd != "" || acprpc.HasNonNullMember(request.Params, "cwd")) && !filepath.IsAbs(string(params.Cwd)) {
 			_ = acprpc.ReplyWith(reply, nil, acp.InvalidParamsError("cwd filter %q is not an absolute path", params.Cwd))
 			return
@@ -121,7 +117,7 @@ func (d *agentDispatcher) Request(ctx context.Context, request *jsonrpc.Request,
 		}
 		conn.runRequest(ctx, reply, func(ctx context.Context) (any, error) {
 			response, err := agent.ListSessions(ctx, params)
-			// The spec requires the sessions array, also when it is empty.
+
 			if err == nil && response == nil {
 				response = &acp.ListSessionsResponse{}
 			}
@@ -162,8 +158,7 @@ func (d *agentDispatcher) Request(ctx context.Context, request *jsonrpc.Request,
 		if !conn.decodeParams(request, params, reply) || !conn.rejectAnyChild(params.SessionID, reply) {
 			return
 		}
-		// Deleting an active session closes it first: the same flow as
-		// session/close, with DeleteSession in place of CloseSession.
+
 		conn.startOrDefer(params.SessionID, func() {
 			conn.closeFlow(ctx, params.SessionID, reply, deleteSession, func(ctx context.Context) (any, error) {
 				response, err := deleter.DeleteSession(ctx, params)
@@ -197,7 +192,7 @@ func (d *agentDispatcher) Request(ctx context.Context, request *jsonrpc.Request,
 		}
 		conn.runRequest(ctx, reply, func(ctx context.Context) (any, error) {
 			response, err := setter.SetConfigOption(ctx, params)
-			// The spec requires the complete list of options.
+
 			if err == nil && response == nil {
 				response = &acp.SetSessionConfigOptionResponse{}
 			}
@@ -234,8 +229,7 @@ func (d *agentDispatcher) Request(ctx context.Context, request *jsonrpc.Request,
 		})
 	case acp.MethodAuthLogin, acp.MethodAuthLogout:
 		authenticator, ok := agent.(Authenticator)
-		// The methods advertised to this Client decide, not the options: a
-		// Client without auth.terminal does not see terminal methods.
+
 		if !ok || len(conn.advertisedToClient()) == 0 {
 			acprpc.MethodNotFound(reply, request.Method)
 			return
@@ -273,10 +267,6 @@ func (d *agentDispatcher) Request(ctx context.Context, request *jsonrpc.Request,
 	}
 }
 
-// activateAndReply makes a session that session/new or session/fork
-// created active, and sends the response. The queue and the runtime are
-// ready before the response, and ServeSession starts after it, so its
-// updates follow it.
 func (c *agentConn) activateAndReply(sessionID acp.SessionID, reply jsonrpc.Reply, response any) {
 	var launch func()
 	if c.activate(sessionID) {
@@ -288,8 +278,6 @@ func (c *agentConn) activateAndReply(sessionID acp.SessionID, reply jsonrpc.Repl
 	}
 }
 
-// runRequest runs a request handler in its own goroutine and sends its
-// result or error.
 func (c *agentConn) runRequest(ctx context.Context, reply jsonrpc.Reply, handler func(context.Context) (any, error)) {
 	c.RPC.Go(func() {
 		result, err := handler(jsonrpc.WithoutOrdered(ctx))
@@ -306,8 +294,6 @@ func (c *agentConn) decodeParams(request *jsonrpc.Request, params any, reply jso
 	return true
 }
 
-// rejectChild answers -32602 for a request that names a child session and
-// is not one of the requests the spec allows for children.
 func (c *agentConn) rejectChild(sessionID acp.SessionID, reply jsonrpc.Reply) bool {
 	if _, ok := c.child(sessionID); ok {
 		_ = acprpc.ReplyWith(reply, nil, acp.InvalidParamsError("session %q is a child session; the Client cannot name it in this request", sessionID))
@@ -316,9 +302,6 @@ func (c *agentConn) rejectChild(sessionID acp.SessionID, reply jsonrpc.Reply) bo
 	return true
 }
 
-// rejectAnyChild is rejectChild for session/resume, session/close and
-// session/delete, which also reject a child of a closed root: the spec
-// never lets these requests name a child.
 func (c *agentConn) rejectAnyChild(sessionID acp.SessionID, reply jsonrpc.Reply) bool {
 	if c.isChild(sessionID) {
 		_ = acprpc.ReplyWith(reply, nil, acp.InvalidParamsError("session %q is a child session; the Client cannot name it in this request", sessionID))
@@ -359,8 +342,7 @@ func (c *agentConn) admitPrompt(ctx context.Context, request *jsonrpc.Request, r
 	c.mutex.Lock()
 	record := c.sessions[params.SessionID]
 	if record != nil && record.state == sessionClosing {
-		// The close in progress prevents the insertion. The spec says that
-		// such a prompt gets -32800, and the close can still fail.
+
 		c.mutex.Unlock()
 		_ = acprpc.ReplyWith(reply, nil, acprpc.ErrRequestCancelled)
 		return

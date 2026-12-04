@@ -7,16 +7,11 @@ import (
 	"strings"
 )
 
-// The unstable schema starts the description of an item that only it has
-// with these paragraphs. The generator removes them and writes its own
-// "Unstable:" paragraph, from a comparison with the stable schema.
 const (
 	unstableHeading = "**UNSTABLE**"
 	unstableNotice  = "This capability is not part of the spec yet, and may be removed or changed at any point."
 )
 
-// stripUnstableNotes removes the unstable heading and notice from the
-// descriptions of a schema.
 func stripUnstableNotes(n *node) {
 	if n == nil {
 		return
@@ -40,10 +35,6 @@ func stripUnstableNotes(n *node) {
 	}
 }
 
-// markUnstable marks the items of m, built from the unstable schema, that
-// the stable model does not have. For the items that both have, it keeps
-// the stable documentation, and it fails when the unstable schema changes
-// their Go representation: a stable peer must see the same types.
 func markUnstable(m, stable *model) error {
 	for _, alias := range m.aliases {
 		old := stableAlias(stable, alias.name)
@@ -71,8 +62,7 @@ func markUnstable(m, stable *model) error {
 			return err
 		}
 	}
-	// Keep the order of the stable types, and put the unstable ones after
-	// them, so that a schema update shows as additions.
+
 	stableOrder(m.aliases, stable.aliases, func(alias *aliasType) string { return alias.name })
 	stableOrder(m.enums, stable.enums, func(enum *enumType) string { return enum.name })
 	stableOrder(m.unions, stable.unions, func(union *unionType) string { return union.name })
@@ -91,8 +81,6 @@ func markUnstable(m, stable *model) error {
 	return nil
 }
 
-// stableOrder sorts items in the order of the stable items with the same
-// name, and puts the items without one after them, in their own order.
 func stableOrder[T any](items, stableItems []T, name func(T) string) {
 	position := map[string]int{}
 	for index, item := range stableItems {
@@ -107,7 +95,6 @@ func stableOrder[T any](items, stableItems []T, name func(T) string) {
 	slices.SortStableFunc(items, func(a, b T) int { return rank(a) - rank(b) })
 }
 
-// firstKey returns the smallest key of a map, for a stable error message.
 func firstKey[V any](values map[string]V) string {
 	return slices.Sorted(maps.Keys(values))[0]
 }
@@ -189,7 +176,7 @@ func markUnion(union, old *unionType) error {
 
 func markStruct(structType, old *structType) error {
 	if old == nil {
-		// The type doc says it; its fields need no mark of their own.
+
 		structType.unstable = true
 		return nil
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 )
 
-// An error code outside the int32 range does not alias a known code.
 func TestFromRPCErrorCodeOutOfRange(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -40,9 +39,6 @@ func TestFromRPCErrorCodeOutOfRange(t *testing.T) {
 	}
 }
 
-// Regression (API review 2026-12-02). Before the fix: a handler that
-// returns a bare ErrorCode, as the PromptCall.Reject doc suggested, sends
-// -32603, not the code.
 func TestToRPCErrorKeepsBareErrorCode(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -61,7 +57,7 @@ func TestToRPCErrorKeepsBareErrorCode(t *testing.T) {
 		if got.Code != test.code || got.Message != test.message {
 			t.Errorf("%v: got %d %q, want %d %q", test.err, got.Code, got.Message, test.code, test.message)
 		}
-		// Only an error that becomes -32603 is logged.
+
 		var logs bytes.Buffer
 		LogHandlerError(slog.New(slog.NewTextHandler(&logs, nil)), test.err)
 		if logged := logs.Len() > 0; logged != (test.code == -32603) {
@@ -70,9 +66,6 @@ func TestToRPCErrorKeepsBareErrorCode(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: FromRPCError
-// converted the int64 code with ErrorCode(code), which truncates to int32:
-// code 4294934694 (2^32-32602) became -32602.
 func TestFromRPCErrorDoesNotTruncate(t *testing.T) {
 	t.Parallel()
 	err := FromRPCError(&jsonrpc.Error{Code: 1<<32 - 32602, Message: "m"})

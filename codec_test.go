@@ -164,8 +164,7 @@ func TestSharedVariantTypes(t *testing.T) {
 
 func TestMalformedKnownVariantIsAnError(t *testing.T) {
 	t.Parallel()
-	// A known discriminator with a malformed payload must not fall through
-	// to the unknown variant.
+
 	inputs := []string{
 		`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}`,
 		`{"sessionUpdate":"plan_removed"}`,
@@ -378,8 +377,6 @@ func TestSessionConfigSelectOptions(t *testing.T) {
 	}
 }
 
-// TestGeneratedCodeIsCurrent fails when the generated files differ from
-// what the generator produces for the pinned schema.
 func TestGeneratedCodeIsCurrent(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -422,8 +419,6 @@ func assertSameJSONExact(t *testing.T, want, got string) {
 	}
 }
 
-// FuzzSessionUpdate checks that decoding never panics, and that a value
-// that decodes encodes to JSON that decodes to the same value.
 func FuzzSessionUpdate(f *testing.F) {
 	for _, example := range loadSpecExamplesForFuzz(f) {
 		f.Add([]byte(example))
@@ -528,8 +523,6 @@ func TestEncodeRejectsMissingRequiredMembers(t *testing.T) {
 	}
 }
 
-// TestEncodeNilPointerMember: a nil pointer member without omitzero is
-// still written as null, not rejected as a typed nil variant.
 func TestEncodeNilPointerMember(t *testing.T) {
 	t.Parallel()
 	type holder struct {

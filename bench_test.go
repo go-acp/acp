@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// BenchmarkDecodeLargePrompt decodes a prompt with a 4 MiB embedded
-// resource, the size of a large file that a Client attaches.
 func BenchmarkDecodeLargePrompt(b *testing.B) {
 	text := strings.Repeat("x", 4<<20)
 	encoded, err := Marshal(&PromptRequest{

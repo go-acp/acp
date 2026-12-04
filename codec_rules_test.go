@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// The tests in this file check the codec rules that the generator emits
-// from the schema: oneOf groups, fallback variant envelopes, null items and
-// minItems, in strict and lenient decoding.
-
 func TestCodecOneOfNullCountsAsAbsent(t *testing.T) {
 	t.Parallel()
 	const form = `"mode":"form","message":"m","requestedSchema":{"type":"object","properties":{}}`
@@ -25,8 +21,6 @@ func TestCodecOneOfNullCountsAsAbsent(t *testing.T) {
 	}
 }
 
-// A lenient member that breaks a oneOf rule is left out in lenient
-// decoding, and the rule is checked again.
 func TestCodecOneOfLenientRepair(t *testing.T) {
 	t.Parallel()
 	input := `{"mode":"url","message":"m","elicitationId":"e","url":"https://example.com","requestId":1,"toolCallId":5}`
@@ -68,7 +62,7 @@ func TestCodecOtherVariantEnvelope(t *testing.T) {
 	if other, ok := decoded.(*OtherAuthMethod); !ok || other.Type != customTag {
 		t.Errorf("decoded %#v", decoded)
 	}
-	// A flattened struct checks its fallback variant too.
+
 	if err := decodeStrict(`{"type":"_x","sessionId":"s","configId":"c"}`, new(SetSessionConfigOptionRequest)); err == nil {
 		t.Error("accepted a custom set_config_option request without a value")
 	}
@@ -90,7 +84,7 @@ func TestCodecNullItemsLenient(t *testing.T) {
 	if len(response.AuthMethods) != 1 {
 		t.Errorf("lenient: got %d auth methods, want the null item skipped", len(response.AuthMethods))
 	}
-	// A nullable field still decodes null as absent.
+
 	var result ToolCallUpdate
 	if err := decodeStrict(`{"toolCallId":"c","content":null}`, &result); err != nil {
 		t.Errorf("rejected a null patch field: %v", err)
@@ -99,8 +93,7 @@ func TestCodecNullItemsLenient(t *testing.T) {
 
 func TestCodecMinItemsAfterSkip(t *testing.T) {
 	t.Parallel()
-	// All changes are invalid, so lenient decoding leaves none, and the
-	// diff is still rejected.
+
 	if err := decodeLenient(`{"changes":[5]}`, new(Diff)); err == nil {
 		t.Error("lenient: accepted a diff with no valid change")
 	}

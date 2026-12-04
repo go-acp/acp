@@ -8,9 +8,6 @@ import (
 	"strings"
 )
 
-// node is a JSON value that keeps the order of object members. The schema
-// generator needs the order of "properties" to emit struct fields in schema
-// order, which a Go map does not keep.
 type node struct {
 	kind    jsontext.Kind
 	members []member
@@ -24,7 +21,6 @@ type member struct {
 	value *node
 }
 
-// parseNode parses one JSON value.
 func parseNode(data []byte) (*node, error) {
 	decoder := jsontext.NewDecoder(bytes.NewReader(data))
 	root, err := readNode(decoder)
@@ -79,7 +75,6 @@ func readNode(decoder *jsontext.Decoder) (*node, error) {
 	return result, nil
 }
 
-// get returns the member with the given name, or nil.
 func (n *node) get(name string) *node {
 	if n == nil || n.kind != '{' {
 		return nil
@@ -96,7 +91,6 @@ func (n *node) has(name string) bool {
 	return n.get(name) != nil
 }
 
-// keys returns the member names in order.
 func (n *node) keys() []string {
 	if n == nil {
 		return nil
@@ -108,7 +102,6 @@ func (n *node) keys() []string {
 	return names
 }
 
-// stringValue returns the string value of a string node, or "".
 func (n *node) stringValue() string {
 	if n == nil || n.kind != '"' {
 		return ""
@@ -116,12 +109,10 @@ func (n *node) stringValue() string {
 	return n.str
 }
 
-// isTrue reports whether the node is the JSON literal true.
 func (n *node) isTrue() bool {
 	return n != nil && n.kind == 't'
 }
 
-// list returns the items of an array node. It is nil-safe.
 func (n *node) list() []*node {
 	if n == nil {
 		return nil
@@ -129,7 +120,6 @@ func (n *node) list() []*node {
 	return n.items
 }
 
-// fields returns the members of an object node. It is nil-safe.
 func (n *node) fields() []member {
 	if n == nil {
 		return nil
@@ -137,7 +127,6 @@ func (n *node) fields() []member {
 	return n.members
 }
 
-// stringList returns the string items of an array node.
 func (n *node) stringList() []string {
 	if n == nil {
 		return nil
@@ -149,7 +138,6 @@ func (n *node) stringList() []string {
 	return values
 }
 
-// typeNames returns the JSON Schema "type" keyword as a list.
 func (n *node) typeNames() []string {
 	typeNode := n.get("type")
 	switch {
@@ -162,8 +150,6 @@ func (n *node) typeNames() []string {
 	}
 }
 
-// refName returns the $defs name of a "$ref" node, or of an
-// "allOf: [{$ref}]" wrapper.
 func (n *node) refName() string {
 	if ref := n.get("$ref").stringValue(); ref != "" {
 		return strings.TrimPrefix(ref, "#/$defs/")
@@ -174,7 +160,6 @@ func (n *node) refName() string {
 	return ""
 }
 
-// constValue returns the "const" of a node as raw JSON text, or "".
 func (n *node) constValue() string {
 	constNode := n.get("const")
 	if constNode == nil {

@@ -16,13 +16,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// Tests of the unstable session methods: session/set_title,
-// session/status, session/options, session/archive, session/unarchive and
-// session/fork.
-
-// unstableAgent is a specAgentSessions that implements the optional
-// interfaces of the unstable session methods. Hooks replace the default
-// answers.
 type unstableAgent struct {
 	*specAgentSessions
 
@@ -31,8 +24,7 @@ type unstableAgent struct {
 	options  func(ctx context.Context, request *acp.SessionOptionsRequest) (*acp.SessionOptionsResponse, error)
 	archive  func(ctx context.Context, request *acp.ArchiveSessionRequest) (*acp.ArchiveSessionResponse, error)
 	fork     func(ctx context.Context, request *acp.ForkSessionRequest) (*acp.ForkSessionResponse, error)
-	// archived are the sessions that exist and are archived. Sessions that
-	// are not in it and are not "unknown" exist and are not archived.
+
 	archived map[acp.SessionID]bool
 }
 
@@ -105,8 +97,6 @@ func (a *unstableAgent) ForkSession(ctx context.Context, request *acp.ForkSessio
 	return &acp.ForkSessionResponse{SessionID: request.SessionID + "_fork"}, nil
 }
 
-// allUnstableCapabilities advertises every unstable session method that
-// unstableAgent implements.
 func allUnstableCapabilities() *acp.SessionCapabilities {
 	return &acp.SessionCapabilities{
 		Title:   &acp.SessionTitleCapabilities{},
@@ -117,8 +107,6 @@ func allUnstableCapabilities() *acp.SessionCapabilities {
 	}
 }
 
-// newUnstableHarness serves an unstableAgent over transport.Pipe with the
-// session capabilities, and returns an initialized client.Conn for it.
 func newUnstableHarness(t *testing.T, capabilities *acp.SessionCapabilities) (*unstableAgent, client.Conn, *recorder) {
 	t.Helper()
 	agent := &unstableAgent{specAgentSessions: &specAgentSessions{}}
@@ -143,8 +131,6 @@ func newUnstableHarness(t *testing.T, capabilities *acp.SessionCapabilities) (*u
 	return agent, clientConn, recorder
 }
 
-// Serve fails when an unstable session capability is advertised and the
-// Agent does not implement its optional interface.
 func TestUnstableCapabilityNeedsInterface(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -170,8 +156,6 @@ func TestUnstableCapabilityNeedsInterface(t *testing.T) {
 	}
 }
 
-// Without an advertised capability, the Agent answers the unstable
-// session methods with -32601, also when it implements their interfaces.
 func TestUnstableMethodsNeedCapability(t *testing.T) {
 	t.Parallel()
 	agent := &unstableAgent{specAgentSessions: &specAgentSessions{}}
@@ -198,8 +182,6 @@ func TestUnstableMethodsNeedCapability(t *testing.T) {
 	}
 }
 
-// newUnstableRawClient serves an unstableAgent with the session
-// capabilities, and returns an initialized raw Client for it.
 func newUnstableRawClient(t *testing.T, agent *unstableAgent, capabilities *acp.SessionCapabilities) *rawClient {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
@@ -223,8 +205,6 @@ func newUnstableRawClient(t *testing.T, agent *unstableAgent, capabilities *acp.
 	return raw
 }
 
-// The Client does not send an unstable session method without its
-// capability: it returns acp.ErrNotSupported.
 func TestUnstableClientNeedsCapability(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, &acp.SessionCapabilities{})
@@ -264,8 +244,6 @@ func TestUnstableClientNeedsCapability(t *testing.T) {
 	}
 }
 
-// session/set_title runs for a session that is not active on the
-// connection, and the Client gets the title that the Agent stored.
 func TestSetSessionTitle(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -298,8 +276,6 @@ func TestSetSessionTitle(t *testing.T) {
 	}
 }
 
-// A handler that returns no title is an internal error, not an answer
-// without the required title.
 func TestSetSessionTitleNeedsTitle(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -311,9 +287,6 @@ func TestSetSessionTitleNeedsTitle(t *testing.T) {
 	}
 }
 
-// session/status reports a session that is not active on the connection,
-// with its foreground state, and does not make it active. An unknown
-// session gets -32002 with the sessionId in data.
 func TestSessionStatus(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -341,7 +314,7 @@ func TestSessionStatus(t *testing.T) {
 	if response.Status != acp.SessionStatusSaved || response.State != nil {
 		t.Errorf("saved session: got %+v", response)
 	}
-	// Status does not attach the connection: a prompt still gets -32002.
+
 	if _, err := clientConn.Prompt(ctx, textPrompt("elsewhere", "hi")); !errors.Is(err, acp.ErrorCodeResourceNotFound) {
 		t.Errorf("prompt after session/status: got %v, want -32002", err)
 	}
@@ -359,7 +332,6 @@ func TestSessionStatus(t *testing.T) {
 	}
 }
 
-// A handler that returns no status is an internal error.
 func TestSessionStatusNeedsStatus(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -371,14 +343,10 @@ func TestSessionStatusNeedsStatus(t *testing.T) {
 	}
 }
 
-// modelEntry returns an initial value for the config option "model".
 func modelEntry(value acp.SessionConfigValueID) acp.InitialSessionConfigOption {
 	return acp.InitialSessionConfigOption{Type: acp.SessionConfigValueTypeID, ConfigID: "model", Value: jsontext.Value(`"` + string(value) + `"`)}
 }
 
-// session/options returns the options for a new session, or for a stored
-// session, without creating or resuming one. The SDK checks the paths and
-// rejects a child session.
 func TestSessionOptions(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -408,7 +376,7 @@ func TestSessionOptions(t *testing.T) {
 	if _, err := clientConn.SessionOptions(ctx, &acp.SessionOptionsRequest{Cwd: "relative"}); !errors.Is(err, acp.ErrorCodeInvalidParams) {
 		t.Errorf("relative cwd: got %v, want -32602", err)
 	}
-	// Nothing became active: a prompt for the stored session gets -32002.
+
 	if _, err := clientConn.Prompt(ctx, textPrompt("stored", "hi")); !errors.Is(err, acp.ErrorCodeResourceNotFound) {
 		t.Errorf("prompt after session/options: got %v, want -32002", err)
 	}
@@ -421,7 +389,6 @@ func TestSessionOptions(t *testing.T) {
 	}
 }
 
-// A nil response from SessionOptions is an empty result: no options.
 func TestSessionOptionsNilResponse(t *testing.T) {
 	t.Parallel()
 	_, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -431,9 +398,6 @@ func TestSessionOptionsNilResponse(t *testing.T) {
 	}
 }
 
-// With session.options, session/new and session/resume take
-// configOptions, and a configId that occurs twice gets -32602. Without
-// it, the Agent rejects configOptions with -32602.
 func TestInitialConfigOptions(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -454,8 +418,7 @@ func TestInitialConfigOptions(t *testing.T) {
 	}
 
 	raw := newUnstableRawClient(t, &unstableAgent{specAgentSessions: &specAgentSessions{}}, &acp.SessionCapabilities{})
-	// An Agent without session.options ignores the field, as for
-	// additionalDirectories.
+
 	got := raw.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/w","configOptions":[{"type":"id","configId":"model","value":"m1"},{"type":"id","configId":"model","value":"m2"}]}}`)
 	if !strings.Contains(got, `"sessionId"`) {
 		t.Errorf("configOptions without session.options: got %s, want a session", got)
@@ -466,10 +429,6 @@ func TestInitialConfigOptions(t *testing.T) {
 	}
 }
 
-// session/archive of an active session runs the close flow with
-// ArchiveSession in place of CloseSession: the session is closed, and a
-// resume makes it active again. A session that is not active is archived
-// without a close. Unknown sessions get -32002, and children -32602.
 func TestArchiveSession(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -487,7 +446,7 @@ func TestArchiveSession(t *testing.T) {
 	if _, err := clientConn.Prompt(ctx, textPrompt(session.SessionID, "hi")); !errors.Is(err, acp.ErrorCodeResourceNotFound) {
 		t.Errorf("prompt after archive: got %v, want -32002", err)
 	}
-	// Archiving an archived session succeeds.
+
 	if _, err := clientConn.ArchiveSession(ctx, &acp.ArchiveSessionRequest{SessionID: session.SessionID}); err != nil {
 		t.Errorf("archive again: %v", err)
 	}
@@ -497,7 +456,7 @@ func TestArchiveSession(t *testing.T) {
 	if agent.isArchived(session.SessionID) {
 		t.Error("UnarchiveSession did not run")
 	}
-	// Unarchive does not resume: the session stays closed until a resume.
+
 	if _, err := clientConn.Prompt(ctx, textPrompt(session.SessionID, "hi")); !errors.Is(err, acp.ErrorCodeResourceNotFound) {
 		t.Errorf("prompt after unarchive: got %v, want -32002", err)
 	}
@@ -529,8 +488,6 @@ func TestArchiveSession(t *testing.T) {
 	}
 }
 
-// A failed archive of an active session leaves it active, as a failed
-// close does.
 func TestArchiveSessionFailureKeepsSessionActive(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -550,8 +507,6 @@ func TestArchiveSessionFailureKeepsSessionActive(t *testing.T) {
 	}
 }
 
-// A session/unarchive that arrives while a session/archive of the same
-// session runs waits for it, so the session ends up unarchived.
 func TestUnarchiveWaitsForArchive(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newUnstableHarness(t, allUnstableCapabilities())
@@ -590,9 +545,6 @@ func TestUnarchiveWaitsForArchive(t *testing.T) {
 	}
 }
 
-// The archived filter of session/list needs session.archive. With it, the
-// defined values and custom values reach ListSessions, and another value
-// gets -32602.
 func TestListSessionsArchivedFilter(t *testing.T) {
 	t.Parallel()
 	var mutex sync.Mutex
@@ -630,15 +582,12 @@ func TestListSessionsArchivedFilter(t *testing.T) {
 	mutex.Unlock()
 
 	without := newUnstableRawClient(t, &unstableAgent{specAgentSessions: &specAgentSessions{}}, &acp.SessionCapabilities{})
-	// An Agent without session.archive ignores the filter.
+
 	if got := without.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{"archived":"only"}}`); !strings.Contains(got, `"sessions"`) {
 		t.Errorf("archived filter without session.archive: got %s, want a list", got)
 	}
 }
 
-// session/fork makes the new session active from its response, as
-// session/new does. The source session does not have to be active and
-// does not become active.
 func TestForkSession(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, recorder := newUnstableHarness(t, allUnstableCapabilities())
@@ -664,14 +613,14 @@ func TestForkSession(t *testing.T) {
 	if response.SessionID != "stored_fork" {
 		t.Fatalf("sessionId: got %q", response.SessionID)
 	}
-	// The fork is active without a resume; the source is not.
+
 	if _, err := clientConn.Prompt(ctx, textPrompt(response.SessionID, "hi")); err != nil {
 		t.Errorf("prompt for the fork: %v", err)
 	}
 	if _, err := clientConn.Prompt(ctx, textPrompt("stored", "hi")); !errors.Is(err, acp.ErrorCodeResourceNotFound) {
 		t.Errorf("prompt for the source: got %v, want -32002", err)
 	}
-	// The Agent can send updates for the fork, and close works for it.
+
 	if err := agent.conn.Session(response.SessionID).Update(ctx, &acp.IdleStateUpdate{}); err != nil {
 		t.Errorf("update for the fork: %v", err)
 	}
@@ -702,15 +651,12 @@ func TestForkSession(t *testing.T) {
 	}
 	mutex.Lock()
 	defer mutex.Unlock()
-	// The forks that the SDK rejects do not reach the Agent.
+
 	if got := fmt.Sprint(cursors); got != "[ cur_1 cur_other ]" {
 		t.Errorf("forks that reached ForkSession, by cursor: %s", got)
 	}
 }
 
-// A fork with an empty cursorId gets -32602: it is malformed, not a fork
-// of the whole session. A fork whose handler returns no sessionId is an
-// internal error.
 func TestForkSessionMalformed(t *testing.T) {
 	t.Parallel()
 	agent := &unstableAgent{specAgentSessions: &specAgentSessions{}}
@@ -732,7 +678,6 @@ func TestForkSessionMalformed(t *testing.T) {
 	}
 }
 
-// forkingServingAgent is a servingAgent that implements SessionForker.
 type forkingServingAgent struct {
 	*servingAgent
 }
@@ -741,8 +686,6 @@ func (a forkingServingAgent) ForkSession(context.Context, *acp.ForkSessionReques
 	return &acp.ForkSessionResponse{SessionID: acp.SessionID(fmt.Sprintf("fork%d", a.nextID.Add(1)))}, nil
 }
 
-// For a SessionServer, ServeSession starts for the fork after the
-// response, and serves its prompts.
 func TestForkSessionStartsServeSession(t *testing.T) {
 	t.Parallel()
 	agent := forkingServingAgent{&servingAgent{finished: make(chan acp.SessionID, 8)}}

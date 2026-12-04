@@ -19,7 +19,6 @@ import (
 
 const testTimeout = 10 * time.Second
 
-// pipeTransport is one end of an in-memory connection.
 type pipeTransport struct {
 	io.Reader
 	io.Writer
@@ -49,10 +48,6 @@ func testContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// testAgent is a deterministic Agent for tests. Each prompt runs one turn:
-// running, an agent message that echoes the prompt text, idle. A prompt
-// whose text is "block" waits until unblock is closed or the turn is
-// cancelled.
 type testAgent struct {
 	conn    Conn
 	queue   PromptQueue
@@ -64,12 +59,11 @@ type testAgent struct {
 	nextID    int
 	cancelled []acp.SessionID
 	insertErr []error
-	// closeGate, when set, blocks CloseSession until it is closed.
+
 	closeGate chan struct{}
-	// closeEntered is closed when CloseSession starts, if set.
+
 	closeEntered chan struct{}
-	// keepTurnsOnClose leaves running turns alone in CloseSession, so that
-	// the SDK's own cleanup is what the test sees.
+
 	keepTurnsOnClose bool
 }
 
@@ -145,8 +139,6 @@ func (a *testAgent) CloseSession(ctx context.Context, request *acp.CloseSessionR
 	return &acp.CloseSessionResponse{}, nil
 }
 
-// DeleteSession deletes like CloseSession closes. The session's held
-// prompts are left to the SDK's close flow.
 func (a *testAgent) DeleteSession(ctx context.Context, request *acp.DeleteSessionRequest) (*acp.DeleteSessionResponse, error) {
 	if !a.keepTurnsOnClose {
 		if _, err := a.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: request.SessionID}); err != nil {
@@ -171,7 +163,6 @@ func (a *testAgent) Cancel(_ context.Context, notification *acp.CancelSessionNot
 	}
 }
 
-// start runs the session's prompt loop until the session closes.
 func (a *testAgent) start(sessionID acp.SessionID) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mutex.Lock()
@@ -242,13 +233,12 @@ func (a *testAgent) runTurn(ctx context.Context, session Session, request *acp.P
 	_ = session.Update(ctx, &acp.IdleStateUpdate{StopReason: stopReason})
 }
 
-// recorder is a client.Handler that records updates.
 type recorder struct {
 	mutex       sync.Mutex
 	updates     []acp.SessionUpdate
 	changed     chan struct{}
 	permissions func(ctx context.Context, request *acp.RequestPermissionRequest) (*acp.RequestPermissionResponse, error)
-	// onUpdate, when set, runs in SessionUpdate with its context.
+
 	onUpdate func(ctx context.Context)
 }
 
@@ -282,7 +272,6 @@ func (r *recorder) snapshot() []acp.SessionUpdate {
 	return slices.Clone(r.updates)
 }
 
-// waitFor waits until the recorded updates satisfy done.
 func (r *recorder) waitFor(t *testing.T, done func([]acp.SessionUpdate) bool) []acp.SessionUpdate {
 	t.Helper()
 	timer := time.NewTimer(testTimeout)
@@ -299,7 +288,6 @@ func (r *recorder) waitFor(t *testing.T, done func([]acp.SessionUpdate) bool) []
 	}
 }
 
-// countIdle counts idle state updates.
 func countIdle(updates []acp.SessionUpdate) int {
 	count := 0
 	for _, update := range updates {
@@ -438,8 +426,6 @@ func TestPromptForUnknownSession(t *testing.T) {
 	}
 }
 
-// TestHeldPromptsAndCancel: a prompt sent during work is held; session/cancel
-// withdraws it with -32800; a prompt sent after the cancel is inserted.
 func TestHeldPromptsAndCancel(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -499,7 +485,7 @@ func TestPromptIdempotencyKey(t *testing.T) {
 	if first.MessageID != second.MessageID {
 		t.Fatalf("retry got messageId %s, want %s", second.MessageID, first.MessageID)
 	}
-	// The same key in another session is a new submission.
+
 	other := h.newSessionOnly(t)
 	third := textPrompt(other, "hello")
 	third.IdempotencyKey = "key-1"
@@ -521,8 +507,6 @@ func (h *harness) newSessionOnly(t *testing.T) acp.SessionID {
 	return response.SessionID
 }
 
-// TestHeldPromptRetryShareOutcome: a retry of a held prompt is not held a
-// second time, and both requests get the same outcome.
 func TestHeldPromptRetryShareOutcome(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -559,8 +543,6 @@ func TestHeldPromptRetryShareOutcome(t *testing.T) {
 	}
 }
 
-// TestCancelHeldPromptWithContext: cancelling the context of a held prompt
-// sends $/cancel_request, and the withdrawn prompt gets -32800.
 func TestCancelHeldPromptWithContext(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -594,10 +576,6 @@ func TestPermissionRequest(t *testing.T) {
 	}
 }
 
-// TestCancelDuringPermission: session/cancel while the Agent waits for a
-// permission answer. The Agent withdraws the request with
-// $/cancel_request, the Client handler sees its context cancelled, and the
-// turn ends with idle(cancelled).
 func TestCancelDuringPermission(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -628,8 +606,6 @@ func TestCancelDuringPermission(t *testing.T) {
 	}
 }
 
-// TestResumeReturnsAfterReplay checks that ResumeSession returns after the
-// handler has seen every replayed update.
 func TestResumeReturnsAfterReplay(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -655,11 +631,11 @@ func TestCloseSession(t *testing.T) {
 	if _, err := h.client.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: sessionID}); err != nil {
 		t.Fatal(err)
 	}
-	// The Agent cannot send for the closed session any more.
+
 	if err := h.agent.conn.Session(sessionID).Update(ctx, &acp.RunningStateUpdate{}); !errors.Is(err, ErrSessionClosed) {
 		t.Fatalf("update after close: got %v, want ErrSessionClosed", err)
 	}
-	// Closing again succeeds, and a prompt fails with -32002.
+
 	if _, err := h.client.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: sessionID}); err != nil {
 		t.Fatal(err)
 	}
@@ -668,8 +644,6 @@ func TestCloseSession(t *testing.T) {
 	}
 }
 
-// TestCloseCancelsHeldPrompts: session/close answers held prompts with
-// -32800 before its own response.
 func TestCloseCancelsHeldPrompts(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -724,8 +698,6 @@ func TestCallsBeforeInitialize(t *testing.T) {
 	}
 }
 
-// waitUntil polls a condition that has no event to wait on, such as the
-// length of the agent's queue. It is a test helper only.
 func waitUntil(t *testing.T, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(testTimeout)
@@ -737,8 +709,6 @@ func waitUntil(t *testing.T, condition func() bool) {
 	}
 }
 
-// rawClient drives an Conn with raw lines, to test protocol rules that
-// the client.Conn does not let a caller break.
 type rawClient struct {
 	t       *testing.T
 	writer  io.Writer
@@ -838,12 +808,12 @@ func TestVersionNegotiation(t *testing.T) {
 func TestInitializationOrder(t *testing.T) {
 	t.Parallel()
 	clientConn := newRawClient(t, nil)
-	// A notification before initialize is ignored; a request is rejected.
+
 	clientConn.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}}`)
 	if got := clientConn.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/w"}}`); !strings.Contains(got, `"id":1,"error":{"code":-32600`) {
 		t.Fatalf("request before initialize: %s", got)
 	}
-	// initialize can be repeated before another request.
+
 	for id := range 2 {
 		got := clientConn.roundTrip(strings.Replace(initializeV2, `"id":0`, fmt.Sprintf(`"id":%d`, 10+id), 1))
 		if !strings.Contains(got, `"result":{"protocolVersion":2`) {
@@ -884,9 +854,6 @@ func TestMethodGating(t *testing.T) {
 	}
 }
 
-// TestChildSessions checks the SDK's child session rules: session/cancel
-// reaches the Agent only while the child advertises cancel, and requests
-// that a Client cannot send for a child get -32602.
 func TestChildSessions(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -912,8 +879,7 @@ func TestChildSessions(t *testing.T) {
 	}
 	roundTrip := func() {
 		t.Helper()
-		// A request after a notification returns after the Agent handled
-		// the notification: both pass the Agent's ordered stage in order.
+
 		if _, err := h.client.ListSessions(ctx, &acp.ListSessionsRequest{}); err != nil {
 			t.Fatal(err)
 		}
@@ -940,7 +906,7 @@ func TestChildSessions(t *testing.T) {
 	if _, err := h.client.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: "child_1", Cwd: "/work"}); !errors.Is(err, acp.ErrorCodeInvalidParams) {
 		t.Errorf("resume for a child: got %v, want -32602", err)
 	}
-	// Closing the root ends the child: it is no longer named.
+
 	if _, err := h.client.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: parentID}); err != nil {
 		t.Fatal(err)
 	}
@@ -949,8 +915,6 @@ func TestChildSessions(t *testing.T) {
 	}
 }
 
-// nopClientHandler ignores updates and answers permission requests with the
-// cancelled outcome. Test handlers embed it.
 type nopClientHandler struct{}
 
 func (nopClientHandler) SessionUpdate(context.Context, *acp.UpdateSessionNotification) {}
@@ -959,8 +923,6 @@ func (nopClientHandler) RequestPermission(context.Context, *acp.RequestPermissio
 	return &acp.RequestPermissionResponse{Outcome: &acp.CancelledPermissionOutcome{}}, nil
 }
 
-// internals returns the implementation of conn, for tests that check its
-// state.
 func internals(conn Conn) *agentConn {
 	return conn.(*agentConn)
 }

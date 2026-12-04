@@ -1,6 +1,6 @@
 # Architecture
 
-How the SDK works, and which protocol rules it enforces for you. The package docs have the API details.
+How the SDK works, and which protocol rules it enforces for you.
 
 ## Packages
 

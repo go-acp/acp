@@ -4,7 +4,7 @@ Package `acp` has a Go type for every message of the pinned schema in `schema/`.
 
 ## Stable and unstable
 
-The types come from `schema.unstable.json`, which has everything that `schema.json` has and more. An item that only the unstable schema has gets an `Unstable:` paragraph in its doc comment. Unstable items can change or go away with any schema update.
+The types come from `schema.unstable.json`, which has everything that `schema.json` has and more. An item that only the unstable schema has gets an `Unstable:` paragraph in its generated doc comment. Unstable items can change or go away with any schema update.
 
 Unstable features stay behind their capabilities, as the spec requires. A peer that does not use them sees the same types and behavior as with the stable schema alone. The generator fails if the unstable schema changes a stable item.
 

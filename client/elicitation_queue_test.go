@@ -39,7 +39,6 @@ func TestElicitationQueue(t *testing.T) {
 	}
 	url := &acp.CreateElicitationRequest{Mode: acp.ElicitationModeURL, SessionID: "s", ElicitationID: "e1", URL: "https://example.com"}
 
-	// A withdrawn request leaves the queue.
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
@@ -53,8 +52,6 @@ func TestElicitationQueue(t *testing.T) {
 	}
 	waitPendingElicitations(t, &queue, 0)
 
-	// An invalid form leaves the elicitation pending; a valid one answers
-	// it once.
 	responses := make(chan *acp.CreateElicitationResponse, 1)
 	go func() {
 		response, _ := queue.CreateElicitation(t.Context(), form)
@@ -75,8 +72,6 @@ func TestElicitationQueue(t *testing.T) {
 		t.Errorf("second answer: %v", err)
 	}
 
-	// An accepted URL elicitation waits for elicitation/complete. Unknown
-	// IDs are ignored.
 	go func() {
 		response, _ := queue.CreateElicitation(t.Context(), url)
 		responses <- response
@@ -95,7 +90,6 @@ func TestElicitationQueue(t *testing.T) {
 		t.Fatalf("awaiting after complete: %+v", awaiting)
 	}
 
-	// A closed session drops its awaiting elicitations.
 	go func() {
 		response, _ := queue.CreateElicitation(t.Context(), url)
 		responses <- response

@@ -8,8 +8,6 @@ import (
 	"github.com/go-acp/acp/state"
 )
 
-// a resume with a CurrentSource recorder sends the current session info and
-// usage after the state, and a full info snapshot clears an unset title.
 func TestSyncStateSendsCurrentValues(t *testing.T) {
 	t.Parallel()
 	store := &state.Store{}

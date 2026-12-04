@@ -10,23 +10,11 @@ import (
 	"time"
 )
 
-// This file checks the wire rules of overview.mdx, transports.mdx and
-// error.mdx (ACP v2) against the runtime.
-
-// rawCaller is a Conn whose peer is driven with raw lines, for tests of
-// the responses that the Conn receives.
 func rawCaller(t *testing.T) (*rawPeer, *Conn) {
 	t.Helper()
 	return newRawPeer(t, nil)
 }
 
-// Regression (spec review 2026-12-02). Before the fix: a response with a usable ID but an invalid shape leaves the call
-// pending until its context ends, instead of failing it.
-//
-// overview.mdx, "Error handling": "Successful responses include a result
-// field. Errors include an error object with code and message." The
-// runtime knows which call the response is for (its ID), so the caller
-// should get an error, not wait forever.
 func TestSpecWireInvalidResponseCompletesCall(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -58,11 +46,6 @@ func TestSpecWireInvalidResponseCompletesCall(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: a request whose method is not a string gets an error with id null,
-// although its ID is valid.
-//
-// overview.mdx, "Communication model": "An error response has id: null
-// only when the request ID could not be determined."
 func TestSpecWireInvalidMethodKeepsID(t *testing.T) {
 	t.Parallel()
 	peer, _ := rawCaller(t)
@@ -72,13 +55,6 @@ func TestSpecWireInvalidMethodKeepsID(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: a request with a duplicate member name anywhere in it, for
-// example inside params, gets -32700 with id null. RFC 8259 allows
-// duplicate names (they SHOULD be unique), so the line is JSON, and its ID
-// can be determined; the sender never learns what happened to its request.
-//
-// overview.mdx, "Communication model": "An error response has id: null
-// only when the request ID could not be determined."
 func TestSpecWireDuplicateNameKeepsID(t *testing.T) {
 	t.Parallel()
 	peer, _ := rawCaller(t)
@@ -88,10 +64,6 @@ func TestSpecWireDuplicateNameKeepsID(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: MaxMessageSize counts the line ending: a message of exactly
-// MaxMessageSize bytes is accepted with "\n" but dropped with "\r\n",
-// although readLine strips both. The Options doc says the limit is for
-// "one incoming message".
 func TestSpecWireMaxMessageSizeWithCRLF(t *testing.T) {
 	t.Parallel()
 	const limit = 64
@@ -114,8 +86,6 @@ func TestSpecWireMaxMessageSizeWithCRLF(t *testing.T) {
 	}
 }
 
-// Lines with surrounding whitespace, tabs, CRLF, escaped newlines inside
-// strings, and a last line without a newline are framed correctly.
 func TestSpecWireFraming(t *testing.T) {
 	t.Parallel()
 	peer, _ := rawCaller(t)
@@ -123,18 +93,18 @@ func TestSpecWireFraming(t *testing.T) {
 	if got := peer.receive(); !strings.Contains(got, `"id":1,"error":{"code":-32601`) {
 		t.Fatalf("padded line: %s", got)
 	}
-	// An escaped newline in a string is not a frame boundary.
+
 	peer.send(`{"jsonrpc":"2.0","id":2,"method":"a\nb"}` + "\n")
 	if got := peer.receive(); !strings.Contains(got, `"id":2`) || !strings.Contains(got, `a\nb`) {
 		t.Fatalf("escaped newline: %s", got)
 	}
-	// A message longer than the bufio buffer (4096 bytes).
+
 	long := `{"jsonrpc":"2.0","id":3,"method":"a","params":{"x":"` + strings.Repeat("y", 10000) + `"}}`
 	peer.send(long + "\n")
 	if got := peer.receive(); !strings.Contains(got, `"id":3`) {
 		t.Fatalf("long line: %s", got)
 	}
-	// The last message has no newline before EOF and is still answered.
+
 	peer.send(`{"jsonrpc":"2.0","id":4,"method":"a"}`)
 	if err := peer.end.closers[1].Close(); err != nil {
 		t.Fatal(err)
@@ -144,8 +114,6 @@ func TestSpecWireFraming(t *testing.T) {
 	}
 }
 
-// More invalid messages: each gets one answer with the right ID, and
-// invalid responses get none.
 func TestSpecWireInvalidMessages(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -209,8 +177,7 @@ func TestSpecWireInvalidMessages(t *testing.T) {
 			want:  `{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"Method not found: $/unknown"}}`,
 		},
 		{
-			// $/cancel_request with an ID is a request, not the protocol
-			// notification, and the handler answers it.
+
 			name:  "cancel_request sent as a request",
 			input: `{"jsonrpc":"2.0","id":4,"method":"$/cancel_request","params":{"requestId":4}}`,
 			want:  `{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"Method not found: $/cancel_request"}}`,
@@ -232,8 +199,6 @@ func TestSpecWireInvalidMessages(t *testing.T) {
 	}
 }
 
-// Notifications are never answered, also unknown ones and $/ ones, and
-// responses for unknown IDs or without a usable ID are dropped.
 func TestSpecWireNoAnswers(t *testing.T) {
 	t.Parallel()
 	peer, _ := rawCaller(t)
@@ -258,7 +223,6 @@ func TestSpecWireNoAnswers(t *testing.T) {
 	}
 }
 
-// Array params are passed to the handler as they are: JSON-RPC allows them.
 func TestSpecWireArrayParams(t *testing.T) {
 	t.Parallel()
 	var conn *Conn
@@ -275,7 +239,6 @@ func TestSpecWireArrayParams(t *testing.T) {
 	}
 }
 
-// A $/cancel_request matches the ID by type: "5" does not cancel 5.
 func TestSpecWireCancelRequestMatchesIDType(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
@@ -294,7 +257,7 @@ func TestSpecWireCancelRequestMatchesIDType(t *testing.T) {
 	conn = connection
 	peer.send(`{"jsonrpc":"2.0","id":5,"method":"slow"}` + "\n")
 	peer.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"5"}}` + "\n")
-	// A request after the cancel passes the read goroutine after it.
+
 	peer.send(`{"jsonrpc":"2.0","id":6,"method":"slow"}` + "\n")
 	close(release)
 	got := map[string]bool{peer.receive(): true, peer.receive(): true}
@@ -303,7 +266,6 @@ func TestSpecWireCancelRequestMatchesIDType(t *testing.T) {
 	}
 }
 
-// The same ID can be in use in both directions at once.
 func TestSpecWireSameIDBothDirections(t *testing.T) {
 	t.Parallel()
 	var conn *Conn
@@ -321,7 +283,7 @@ func TestSpecWireSameIDBothDirections(t *testing.T) {
 	if got := peer.receive(); !strings.Contains(got, `"id":1`) {
 		t.Fatalf("request: %s", got)
 	}
-	// The peer sends its own request with ID 1 before it answers ours.
+
 	peer.send(`{"jsonrpc":"2.0","id":1,"method":"in"}` + "\n")
 	if got := peer.receive(); got != `{"jsonrpc":"2.0","id":1,"result":{"side":"incoming"}}` {
 		t.Fatalf("answer to the peer: %s", got)
@@ -333,8 +295,6 @@ func TestSpecWireSameIDBothDirections(t *testing.T) {
 	}
 }
 
-// An error object with extra members, or without data, is accepted; a
-// malformed one fails the call with -32603 instead of leaving it pending.
 func TestSpecWireErrorObjects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -365,8 +325,6 @@ func TestSpecWireErrorObjects(t *testing.T) {
 	}
 }
 
-// Outgoing messages are compact single lines with "jsonrpc":"2.0", and a
-// string that holds newlines and U+2028 stays on one line.
 func TestSpecWireOutgoingFraming(t *testing.T) {
 	t.Parallel()
 	peer, conn := rawCaller(t)

@@ -6,16 +6,6 @@ import (
 	"github.com/go-acp/acp"
 )
 
-// Regression (spec review 2026-12-02). Before the fix: the Store ignores a successful session/close. A child of the closed
-// root keeps its cancel capability, so a Client that reads
-// Child.Capabilities offers session/cancel for a child it can no longer
-// name.
-//
-// subagents.mdx, Closing the parent: "After the close response, the Client
-// can no longer name the closed session's descendants in requests on that
-// connection." Restricted methods: "The Client can name a child in these
-// requests from the child's announcement until the child's root session
-// stops being active on the connection."
 func TestSpecCloseEndsChildCapabilities(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -28,14 +18,6 @@ func TestSpecCloseEndsChildCapabilities(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: after a successful session/close, a tool call in the
-// latest background list that reported no final status stays in_progress.
-//
-// session-setup.mdx, Closing active sessions: "After a successful close,
-// the Client SHOULD treat every listed tool call, and every tool call that
-// references a listed terminal, that has not reported a final status as
-// cancelled, and every listed terminal without exitStatus as exited with
-// no known exit status."
 func TestSpecCloseCancelsListedToolCalls(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -51,8 +33,6 @@ func TestSpecCloseCancelsListedToolCalls(t *testing.T) {
 	}
 }
 
-// TestSpecFailedCloseKeepsChildCapabilities: a failed session/close leaves
-// the children as they were; the session stays active.
 func TestSpecFailedCloseKeepsChildCapabilities(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -65,9 +45,6 @@ func TestSpecFailedCloseKeepsChildCapabilities(t *testing.T) {
 	}
 }
 
-// TestSpecSubagentPatchRules: capabilities are replaced whole (an empty
-// object and null both permit nothing), an omitted field stays, and a
-// later update does not move the child to another parent.
 func TestSpecSubagentPatchRules(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -89,15 +66,6 @@ func TestSpecSubagentPatchRules(t *testing.T) {
 	}
 }
 
-// TestCloseStopsListedTerminals: after a successful close, a listed
-// terminal without an exit status has exited with no known exit status, a
-// tool call that references it is cancelled, a final status stays, and
-// the session holds an empty background list.
-//
-// session-setup.mdx, Closing active sessions: "every tool call that
-// references a listed terminal, that has not reported a final status as
-// cancelled, and every listed terminal without exitStatus as exited with
-// no known exit status."
 func TestCloseStopsListedTerminals(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -136,15 +104,6 @@ func TestCloseStopsListedTerminals(t *testing.T) {
 	}
 }
 
-// TestCloseEndsDescendants: a close ends the children at any depth: their
-// capabilities and mirrored state are discarded, the listed work of a
-// child session stops, and its state becomes unconfirmed. A -32002 answer
-// counts as a successful close.
-//
-// subagents.mdx, Closing the parent: "session/close on a session stops the
-// work of all its descendants, background children included".
-// session-setup.mdx: "Clients SHOULD treat a -32002 response to
-// session/close as a successful close."
 func TestCloseEndsDescendants(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -171,12 +130,6 @@ func TestCloseEndsDescendants(t *testing.T) {
 	}
 }
 
-// TestDeleteActsAsClose: a successful session/delete ends the children and
-// stops the listed work, as a close does, and the Store keeps the
-// session's history. A failed delete changes nothing.
-//
-// session-delete.mdx: "If the session is active on any connection, it does
-// so as if session/close had been called."
 func TestDeleteActsAsClose(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -205,7 +158,6 @@ func TestDeleteActsAsClose(t *testing.T) {
 	}
 }
 
-// Forget drops a session and its children, with their history.
 func TestForgetDropsSessionAndChildren(t *testing.T) {
 	t.Parallel()
 	store := new(Store)
@@ -225,13 +177,6 @@ func TestForgetDropsSessionAndChildren(t *testing.T) {
 	}
 }
 
-// The Store tells whether a session is open: session/new and a successful
-// session/resume open it, a successful close (or -32002) closes it and its
-// descendants, a delete marks it deleted, and a later close keeps it
-// deleted. A failed close or resume changes nothing.
-//
-// session-delete.mdx: a deleted session cannot be resumed, so a Client
-// must tell it from a closed one.
 func TestSessionLifecycle(t *testing.T) {
 	t.Parallel()
 	var store Store
@@ -286,8 +231,6 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 }
 
-// Changed is closed by a change that comes from a call result, with no
-// session update: session/new and session/close.
 func TestChangedCoversCallResults(t *testing.T) {
 	t.Parallel()
 	var store Store

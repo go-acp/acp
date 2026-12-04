@@ -8,12 +8,6 @@ import (
 	"github.com/go-acp/acp"
 )
 
-// The methods that only the unstable schema has are in the generated
-// method table. The SDK implements the unstable session methods (see
-// unstable_sessions_test.go), but not the providers, auth status, MCP over
-// ACP and proxy methods. The Agent must answer those as it answers any
-// method it does not implement: -32601 for a request, nothing for a
-// notification. Advertising a capability does not change that.
 func TestUnstableMethodsNotImplementedByAgent(t *testing.T) {
 	t.Parallel()
 	for _, advertised := range []bool{false, true} {
@@ -24,8 +18,7 @@ func TestUnstableMethodsNotImplementedByAgent(t *testing.T) {
 		}
 		clientConn := newSpecRawClient(t, newSpecAgent(), options)
 		clientConn.roundTrip(initializeV2)
-		// The Agent receives mcp/message only as a notification: it is
-		// ignored, and the next request is answered.
+
 		clientConn.send(`{"jsonrpc":"2.0","method":"mcp/message","params":{"serverId":"s","requestId":"r","method":"notifications/progress"}}`)
 		clientConn.send(`{"jsonrpc":"2.0","method":"proxy/successor","params":{"method":"session/cancel","params":{"sessionId":"s"}}}`)
 		requests := []string{
@@ -47,12 +40,6 @@ func TestUnstableMethodsNotImplementedByAgent(t *testing.T) {
 	}
 }
 
-// A skill content block and an acp MCP server are gated by the
-// capabilities that the unstable schema defines for them:
-// session.prompt.skill (only the first block, unless
-// session.prompt.skill.inline) and session.mcp.acp. Without them, the
-// Agent rejects them with -32602, as it rejected them as custom values
-// before the types covered the unstable schema.
 func TestUnstableContentAndMCPServerGating(t *testing.T) {
 	t.Parallel()
 	skillFirst := `[{"type":"skill","name":"review"},{"type":"text","text":"x"}]`
@@ -97,8 +84,6 @@ func TestUnstableContentAndMCPServerGating(t *testing.T) {
 	}
 }
 
-// The Client answers the unstable requests it does not implement with
-// -32601, and ignores the unstable notifications.
 func TestUnstableMethodsNotImplementedByClient(t *testing.T) {
 	t.Parallel()
 	clientConn, agent := newRawAgent(t, nil)
@@ -120,9 +105,6 @@ func TestUnstableMethodsNotImplementedByClient(t *testing.T) {
 	}
 }
 
-// client.Conn.Prompt checks a skill content block against the Agent's
-// session.prompt.skill capability, as it checks image, audio and embedded
-// resources.
 func TestUnstableClientChecksSkillContent(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -145,8 +127,7 @@ func TestUnstableClientChecksSkillContent(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.supported {
-				// The check passes and the prompt is sent; the raw Agent does
-				// not answer it, so the test only reads the request.
+
 				go func() {
 					_, _ = clientConn.Prompt(testContext(t), &acp.PromptRequest{SessionID: "s", Prompt: test.prompt})
 				}()
@@ -163,8 +144,6 @@ func TestUnstableClientChecksSkillContent(t *testing.T) {
 	}
 }
 
-// Regression: unstable updates that need a Client capability fail without
-// it, instead of reaching a Client that cannot show them.
 func TestUnstableUpdatesNeedClientCapabilities(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

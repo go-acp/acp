@@ -17,10 +17,9 @@ func TestCursors(t *testing.T) {
 		Capabilities: acp.PatchValue(fork),
 	})
 	store.Apply("s", &acp.AgentMessage{MessageID: "a1", Content: acp.PatchValue([]acp.ContentBlock{acp.Text("hello")})})
-	// A later anchor does not move the cursor.
+
 	store.Apply("s", &acp.CursorUpdate{CursorID: "c1", Anchor: acp.PatchValue[acp.CursorAnchor](&acp.CursorAgentMessageAnchor{MessageID: "a1"})})
-	// A cursor that no method accepts, and one on an unknown entity, are
-	// not replayed.
+
 	store.Apply("s", &acp.CursorUpdate{CursorID: "c2", Anchor: acp.PatchValue[acp.CursorAnchor](&acp.CursorAgentMessageAnchor{MessageID: "a1", Position: acp.CursorAnchorPositionAfter})})
 	store.Apply("s", &acp.CursorUpdate{CursorID: "c3", Anchor: acp.PatchValue[acp.CursorAnchor](&acp.CursorToolCallAnchor{ToolCallID: "gone"}), Capabilities: acp.PatchValue(fork)})
 
@@ -38,7 +37,6 @@ func TestCursors(t *testing.T) {
 		t.Errorf("history[1] = %+v, want c1 with its anchor and capabilities", history[1])
 	}
 
-	// A full replay discards the cursors.
 	store.beginResume("s", resumeOptions{Replay: true})
 	if got := len(store.Session("s").Cursors); got != 0 {
 		t.Errorf("%d cursors after the start of a replay, want 0", got)
@@ -72,7 +70,7 @@ func TestUnstableSessionResults(t *testing.T) {
 	if got := store.Session("s").Title; got != "Fix tests" {
 		t.Errorf("title %q after set_title", got)
 	}
-	// A title for a session the Store does not hold creates nothing.
+
 	store.ObserveResult(acp.MethodSessionSetTitle, &acp.SetSessionTitleRequest{SessionID: "other", Title: "x"}, &acp.SetSessionTitleResponse{Title: "x"}, nil)
 	if store.Session("other") != nil {
 		t.Error("set_title created a session")

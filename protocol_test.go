@@ -39,17 +39,12 @@ func loadSpecExamples(t *testing.T) []specExample {
 	return examples
 }
 
-// v1Examples are examples on the migration page that show ACP v1 messages,
-// which v2 types do not decode.
 var v1Examples = map[string]bool{
-	"migration.mdx#0": true, // v1 initialize request
-	"migration.mdx#2": true, // v1 initialize response
-	"migration.mdx#8": true, // v1 session/prompt response with stopReason
+	"migration.mdx#0": true,
+	"migration.mdx#2": true,
+	"migration.mdx#8": true,
 }
 
-// TestSpecExamples decodes every JSON-RPC example of the v2 spec pages into
-// its generated type with strict decoding, encodes it again, and checks
-// that the JSON is the same.
 func TestSpecExamples(t *testing.T) {
 	t.Parallel()
 	examples := loadSpecExamples(t)
@@ -78,8 +73,6 @@ func TestSpecExamples(t *testing.T) {
 	}
 }
 
-// exampleTarget returns the payload of an example and a new value of its
-// generated type.
 func exampleTarget(t *testing.T, example specExample) (jsontext.Value, any, bool) {
 	t.Helper()
 	if example.Kind == "update" {
@@ -108,9 +101,6 @@ func exampleTarget(t *testing.T, example specExample) (jsontext.Value, any, bool
 	return nil, nil, false
 }
 
-// assertSameJSON checks that got has the same JSON value as want. A member
-// that is null in want may be absent in got: for optional fields, ACP says
-// that omitting a field and sending null are equivalent.
 func assertSameJSON(t *testing.T, want, got []byte) {
 	t.Helper()
 	var wantValue, gotValue any
@@ -172,8 +162,6 @@ func compact(data []byte) string {
 	return string(value)
 }
 
-// TestPinnedSchema checks the pinned schema files against their checksums
-// and the version the code was generated from.
 func TestPinnedSchema(t *testing.T) {
 	t.Parallel()
 	sums, err := os.ReadFile("schema/SHA256SUMS")

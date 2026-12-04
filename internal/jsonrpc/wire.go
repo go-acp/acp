@@ -8,7 +8,6 @@ import (
 	"strconv"
 )
 
-// message is a parsed incoming message.
 type message struct {
 	id       ID
 	method   string
@@ -17,18 +16,14 @@ type message struct {
 	rpcError *Error
 }
 
-// problem is an invalid incoming message and the error response it gets.
 type problem struct {
 	id      ID
 	code    int64
 	message string
-	// isResponse is set for an invalid response, which is never answered.
-	// When id is valid, the pending call with that ID fails.
+
 	isResponse bool
 }
 
-// envelope holds the top-level members of a message. An absent member is
-// nil.
 type envelope struct {
 	jsonrpc  jsontext.Value
 	id       jsontext.Value
@@ -36,15 +31,10 @@ type envelope struct {
 	params   jsontext.Value
 	result   jsontext.Value
 	rpcError jsontext.Value
-	// duplicate is the first top-level member name that occurs more than
-	// once, or empty.
+
 	duplicate string
 }
 
-// readEnvelope reads the top-level members of a JSON object. Unknown
-// members are ignored. For a duplicate name, the first value is kept.
-// Nested values can have duplicate names: the decoder of the params or the
-// result decides about them.
 func readEnvelope(line []byte) (*envelope, error) {
 	decoder := jsontext.NewDecoder(bytes.NewReader(line), jsontext.AllowDuplicateNames(true))
 	if _, err := decoder.ReadToken(); err != nil {
@@ -69,7 +59,7 @@ func readEnvelope(line []byte) (*envelope, error) {
 			continue
 		}
 		seen[name] = true
-		// The decoder reuses its buffer, so keep a copy.
+
 		value = bytes.Clone(value)
 		switch name {
 		case "jsonrpc":
@@ -89,12 +79,9 @@ func readEnvelope(line []byte) (*envelope, error) {
 	return members, nil
 }
 
-// parseMessage parses one line. It returns a problem for a line that is not
-// a valid JSON-RPC 2.0 message for ACP.
 func parseMessage(line []byte) (*message, *problem) {
 	value := jsontext.Value(line)
-	// RFC 8259 allows duplicate names. Accept them here, so that the ID of
-	// such a message can be determined and echoed.
+
 	if !value.IsValid(jsontext.AllowDuplicateNames(true)) {
 		return nil, &problem{code: CodeParseError, message: "Parse error"}
 	}
@@ -109,8 +96,7 @@ func parseMessage(line []byte) (*message, *problem) {
 	if err != nil {
 		return nil, &problem{code: CodeInvalidRequest, message: "Invalid request: " + err.Error()}
 	}
-	// Parse the ID first, so that every later problem can echo it. A
-	// duplicate id member makes the ID unknown.
+
 	var id ID
 	idOK := false
 	if wire.duplicate != "id" {
@@ -118,7 +104,7 @@ func parseMessage(line []byte) (*message, *problem) {
 	}
 	isRequest := wire.method != nil
 	if wire.duplicate != "" {
-		// A duplicate top-level member makes the message ambiguous.
+
 		return nil, &problem{
 			id:         id,
 			code:       CodeInvalidRequest,
@@ -133,8 +119,7 @@ func parseMessage(line []byte) (*message, *problem) {
 }
 
 func parseRequest(wire *envelope, id ID, idOK bool) (*message, *problem) {
-	// A request with an ID that is null, or not a string or an integer,
-	// is invalid. It is not a notification.
+
 	if wire.id != nil && !idOK {
 		return nil, &problem{code: CodeInvalidRequest, message: "Invalid request: id must be a string or an integer"}
 	}
@@ -153,12 +138,10 @@ func parseRequest(wire *envelope, id ID, idOK bool) (*message, *problem) {
 
 func parseResponse(wire *envelope, id ID, idOK bool) (*message, *problem) {
 	if !idOK {
-		// A response without a usable ID, such as an error for a message
-		// the peer could not parse. There is no request to complete.
+
 		return nil, &problem{code: CodeInvalidRequest, message: "Invalid response: no usable id", isResponse: true}
 	}
-	// Some JSON-RPC implementations send "error": null next to a result.
-	// The meaning is clear, so it is a success.
+
 	responseError := wire.rpcError
 	if responseError != nil && responseError.Kind() == 'n' && wire.result != nil {
 		responseError = nil
@@ -181,7 +164,6 @@ func isVersion2(value jsontext.Value) bool {
 	return value != nil && json.Unmarshal(value, &version) == nil && version == "2.0"
 }
 
-// parseID parses a request ID: a string or an integer.
 func parseID(value jsontext.Value) (ID, bool) {
 	switch value.Kind() {
 	case '"':
@@ -231,8 +213,6 @@ func encodeCancel(id ID) ([]byte, error) {
 	return encodeNotification(MethodCancelRequest, params)
 }
 
-// encodeResponse encodes a response. An invalid id is written as null,
-// which the spec allows only when the request ID could not be determined.
 func encodeResponse(id ID, result jsontext.Value, rpcError *Error) ([]byte, error) {
 	return encode(func(encoder *jsontext.Encoder) error {
 		if err := writeMember(encoder, "id", id.token()); err != nil {
@@ -261,8 +241,6 @@ func writeMember(encoder *jsontext.Encoder, name string, value jsontext.Token) e
 	return encoder.WriteToken(value)
 }
 
-// writeParams writes the params member. Nil or null params leave it out:
-// JSON-RPC does not allow null params.
 func writeParams(encoder *jsontext.Encoder, params jsontext.Value) error {
 	if params == nil || string(bytes.TrimSpace(params)) == "null" {
 		return nil
@@ -276,8 +254,6 @@ func writeParams(encoder *jsontext.Encoder, params jsontext.Value) error {
 	return encoder.WriteValue(params)
 }
 
-// encode writes one message: a JSON object with "jsonrpc": "2.0" first,
-// in compact form.
 func encode(members func(*jsontext.Encoder) error) ([]byte, error) {
 	data, err := encodeObject(func(encoder *jsontext.Encoder) error {
 		if err := writeMember(encoder, "jsonrpc", jsontext.String("2.0")); err != nil {

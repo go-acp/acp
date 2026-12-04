@@ -14,8 +14,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// countingRecorder counts Apply calls per session and gives fixed
-// histories.
 type countingRecorder struct {
 	mutex     sync.Mutex
 	applied   map[acp.SessionID][]string
@@ -46,8 +44,6 @@ func newAgentHarness(t *testing.T, agent Handler, bind func(Conn), options *Opti
 	return newAgentHarnessFull(t, agent, bind, options, clientOptions, nil)
 }
 
-// newAgentHarnessWithCapabilities is newAgentHarness for a Client that
-// advertises capabilities.
 func newAgentHarnessWithCapabilities(t *testing.T, agent Handler, bind func(Conn), capabilities *acp.ClientCapabilities) (Conn, client.Conn, *recorder) {
 	t.Helper()
 	return newAgentHarnessFull(t, agent, bind, nil, nil, capabilities)
@@ -78,7 +74,6 @@ func newAgentHarnessFull(t *testing.T, agent Handler, bind func(Conn), options *
 	return conn, clientConn, recorder
 }
 
-// the replay of a child of a closed root is recorded again.
 func TestReplayedChildHistoryIsNotRecorded(t *testing.T) {
 	t.Parallel()
 	recorderA := &countingRecorder{histories: map[acp.SessionID][]acp.SessionUpdate{
@@ -117,8 +112,7 @@ func TestReplayedChildHistoryIsNotRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	afterChild, afterRoot := recorderA.of("child"), recorderA.of(session.SessionID)
-	// The current state that follows the replay is recorded; the history
-	// is not.
+
 	for _, recorded := range afterRoot[len(beforeRoot):] {
 		if strings.Contains(recorded, "root-old") || strings.Contains(recorded, "SubagentUpdate") {
 			t.Fatalf("replayed root history was recorded again: %v", afterRoot[len(beforeRoot):])
@@ -129,8 +123,6 @@ func TestReplayedChildHistoryIsNotRecorded(t *testing.T) {
 	}
 }
 
-// during a replay of an active root, a live announcement of a new
-// child is held, but the child's own updates are not.
 func TestChildAnnouncedDuringReplayIsHeld(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -159,8 +151,7 @@ func TestChildAnnouncedDuringReplayIsHeld(t *testing.T) {
 	if _, err := clientConn.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: session.SessionID, Cwd: "/w", ReplayFrom: &acp.ReplayFromStart{}}); err != nil {
 		t.Fatal(err)
 	}
-	// The child announced during the resume gets its own replay_complete,
-	// after its announcement and before its live update.
+
 	got := describe(recorder.snapshot()[before:])
 	want := "agent_chunk(old) *acp.ReplayComplete *acp.SubagentUpdate *acp.ReplayComplete agent_chunk(c2-live)"
 	if !strings.HasPrefix(got, want) {
@@ -168,8 +159,6 @@ func TestChildAnnouncedDuringReplayIsHeld(t *testing.T) {
 	}
 }
 
-// resume, close, resume pipelined: the second resume must leave
-// the session active.
 func TestDeferredRequestsRunOneAtATime(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{}, 4)
@@ -225,7 +214,6 @@ func TestDeferredRequestsRunOneAtATime(t *testing.T) {
 	}
 }
 
-// batchAgent inserts two prompts before it runs the turn of the first.
 type batchAgent struct {
 	*servingAgent
 	gotSecond chan struct{}
@@ -244,7 +232,7 @@ func (a *batchAgent) ServeSession(ctx context.Context, session Session) error {
 		}
 		text := first.Request().Prompt[0].(*acp.TextContent).Text
 		if text == "noturn" {
-			// A prompt that needs no turn, for example a local command.
+
 			a.log <- "noturn inserted"
 			continue
 		}
@@ -266,9 +254,6 @@ func (a *batchAgent) ServeSession(ctx context.Context, session Session) error {
 	}
 }
 
-// Insert(A) ok; cancel arrives (withdraws taken prompt B, marks
-// cancelPending); Insert(B) fails and abortInsert clears the mark; the turn
-// of A runs although the cancel followed its insertion.
 func TestCancelCoversInsertedPromptOfBatch(t *testing.T) {
 	t.Parallel()
 	agent := &batchAgent{servingAgent: &servingAgent{finished: make(chan acp.SessionID, 8)}, gotSecond: make(chan struct{}), proceed: make(chan struct{}), log: make(chan string, 8)}
@@ -305,8 +290,6 @@ func TestCancelCoversInsertedPromptOfBatch(t *testing.T) {
 	}
 }
 
-// a prompt inserted without a turn leaves turnPending set; a
-// later session/cancel (nothing runs) cancels the turn of the next prompt.
 func TestOldCancelDoesNotCancelLaterTurn(t *testing.T) {
 	t.Parallel()
 	agent := &batchAgent{servingAgent: &servingAgent{finished: make(chan acp.SessionID, 8)}, gotSecond: make(chan struct{}), proceed: make(chan struct{}), log: make(chan string, 8)}
@@ -320,7 +303,7 @@ func TestOldCancelDoesNotCancelLaterTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-agent.log
-	// The user presses cancel while nothing runs.
+
 	if err := clientConn.CancelSession(ctx, &acp.CancelSessionNotification{SessionID: session.SessionID}); err != nil {
 		t.Fatal(err)
 	}
@@ -337,8 +320,6 @@ func TestOldCancelDoesNotCancelLaterTurn(t *testing.T) {
 	}
 }
 
-// a close during a replay-resume of an active session with a
-// running turn: the turn's final idle is held and then dropped.
 func TestCloseDuringReplayOfActiveSession(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{})
@@ -374,7 +355,7 @@ func TestCloseDuringReplayOfActiveSession(t *testing.T) {
 		_, err := clientConn.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: session.SessionID})
 		closed <- fmt.Sprintf("%v %s", err, describe(recorder.snapshot()))
 	}()
-	// The close waits for the resume.
+
 	waitUntil(t, func() bool {
 		internals(agent.conn).mutex.Lock()
 		defer internals(agent.conn).mutex.Unlock()
@@ -389,8 +370,6 @@ func TestCloseDuringReplayOfActiveSession(t *testing.T) {
 	}
 }
 
-// a close during a replay-resume of an active root leaves the
-// hold on its children; after a later resume their updates are swallowed.
 func TestChildUpdatesAfterResumeReachClient(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{}, 1)
@@ -444,7 +423,7 @@ func TestChildUpdatesAfterResumeReachClient(t *testing.T) {
 	if _, err := clientConn.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: session.SessionID, Cwd: "/w"}); err != nil {
 		t.Fatal(err)
 	}
-	// Live work after the resume: the child is announced again and works.
+
 	if err := root.Update(ctx, &acp.SubagentUpdate{SessionID: "child"}); err != nil {
 		t.Fatal(err)
 	}
@@ -460,8 +439,6 @@ func TestChildUpdatesAfterResumeReachClient(t *testing.T) {
 	}
 }
 
-// TestRequestWaitsForReplayComplete: a permission request that the Agent
-// sends during a replay reaches the Client after replay_complete.
 func TestRequestWaitsForReplayComplete(t *testing.T) {
 	t.Parallel()
 	asked := make(chan error, 1)
@@ -476,7 +453,7 @@ func TestRequestWaitsForReplayComplete(t *testing.T) {
 			})
 			asked <- err
 		}()
-		// Give the request a chance to start before the history.
+
 		time.Sleep(20 * time.Millisecond)
 		if err := session.Replay(ctx, []acp.SessionUpdate{&acp.AgentMessageChunk{MessageID: "old", Content: acp.Text("old")}}); err != nil {
 			return err
@@ -505,9 +482,6 @@ func TestRequestWaitsForReplayComplete(t *testing.T) {
 	}
 }
 
-// TestFailedReplayAnswersBeforeLiveUpdates: when a resume with replay of
-// an active session fails, its error response comes before the live
-// updates held during it.
 func TestFailedReplayAnswersBeforeLiveUpdates(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -536,7 +510,6 @@ func TestFailedReplayAnswersBeforeLiveUpdates(t *testing.T) {
 	}
 }
 
-// sequenceObserver records updates and call outcomes in receive order.
 type sequenceObserver struct {
 	mutex  sync.Mutex
 	events []string
@@ -563,8 +536,6 @@ func (o *sequenceObserver) ObserveResult(method string, _, _ any, _ error) {
 	o.add(method)
 }
 
-// TestChildContextEndsWithRoot: the context of a child session ends when
-// its root closes, so that work that the root waits for stops.
 func TestChildContextEndsWithRoot(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, _ := newServingHarness(t)
@@ -588,8 +559,6 @@ func TestChildContextEndsWithRoot(t *testing.T) {
 	}
 }
 
-// TestReplayedCapabilitiesDoNotAllowCancel: a replayed subagent_update
-// that advertises cancel does not let the Client cancel the child.
 func TestReplayedCapabilitiesDoNotAllowCancel(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -612,9 +581,6 @@ func TestReplayedCapabilitiesDoNotAllowCancel(t *testing.T) {
 	}
 }
 
-// TestCancelAfterCommitCancelsTurn: a session/cancel that arrives after
-// Commit, while the Agent inserts the prompt in its runtime, cancels the
-// prompt's turn.
 func TestCancelAfterCommitCancelsTurn(t *testing.T) {
 	t.Parallel()
 	committed := make(chan struct{})
@@ -655,9 +621,6 @@ func TestCancelAfterCommitCancelsTurn(t *testing.T) {
 	}
 }
 
-// TestFailedResumeClosesHeldChildren: a child whose announcement was still
-// held when a resume of a closed root failed is closed, and its held
-// updates never reach the Client.
 func TestFailedResumeClosesHeldChildren(t *testing.T) {
 	t.Parallel()
 	agent := &servingAgent{finished: make(chan acp.SessionID, 8)}
@@ -687,8 +650,6 @@ func TestFailedResumeClosesHeldChildren(t *testing.T) {
 	}
 }
 
-// TestCloseKeepsSessionBusyUntilItEnds: a close keeps the session busy
-// from its start to its end, so that a later lifecycle request waits.
 func TestCloseKeepsSessionBusyUntilItEnds(t *testing.T) {
 	t.Parallel()
 	var agent *servingAgent
@@ -720,8 +681,6 @@ func TestCloseKeepsSessionBusyUntilItEnds(t *testing.T) {
 	})
 }
 
-// serveHandler serves conn with Serve for a SessionServer and with
-// ServePrompts for a PromptHandler, so that a test harness takes either.
 func serveHandler(conn Conn, handler Handler) error {
 	switch handler := handler.(type) {
 	case SessionServer:

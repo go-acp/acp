@@ -1,9 +1,5 @@
 package agent
 
-// Edge cases of the prompt lifecycle, cancellation and content pages of the
-// v2 spec. Tests marked "Regression" cover a gap that
-// the spec review of 2026-12-02 found and fixed, and quote the rule.
-
 import (
 	"bufio"
 	"context"
@@ -23,8 +19,6 @@ import (
 	"github.com/go-acp/acp/transport"
 )
 
-// cancellingAgent is a servingAgent that implements tool_call/cancel and
-// terminal/cancel, and records the requests that reach it.
 type cancellingAgent struct {
 	*servingAgent
 
@@ -66,15 +60,6 @@ func wantSessionNotFound(t *testing.T, what string, err error, sessionID acp.Ses
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: tool_call/cancel and terminal/cancel for a session that is not
-// active reach the Agent's handler and succeed; the SDK checks the session
-// for session/prompt and session/set_config_option only.
-//
-// error.mdx, Unknown sessions: "If a session-scoped request names a session
-// that does not exist or is not active on the connection, the Agent MUST
-// respond with -32002 and set data.sessionId to the requested ID. [...]
-// This applies to session/prompt, session/set_config_option,
-// tool_call/cancel, and terminal/cancel".
 func TestSpecItemCancelForUnknownSession(t *testing.T) {
 	t.Parallel()
 	agent, clientConn := newCancellingHarness(t)
@@ -84,7 +69,6 @@ func TestSpecItemCancelForUnknownSession(t *testing.T) {
 	_, err = clientConn.CancelTerminal(ctx, &acp.CancelTerminalRequest{SessionID: "nope", TerminalID: "term_1"})
 	wantSessionNotFound(t, "terminal/cancel for an unknown session", err, "nope")
 
-	// A closed session is not active either.
 	session, err := clientConn.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"})
 	if err != nil {
 		t.Fatal(err)
@@ -101,11 +85,6 @@ func TestSpecItemCancelForUnknownSession(t *testing.T) {
 	}
 }
 
-// TestSpecItemCancelForActiveSessionAndChild: tool_call/cancel and
-// terminal/cancel reach the Agent for an active session, and for an
-// announced child whose own capabilities do not advertise cancel
-// (tool-calls.mdx: "the tool call's own cancel enables the request even when
-// the child doesn't advertise cancel").
 func TestSpecItemCancelForActiveSessionAndChild(t *testing.T) {
 	t.Parallel()
 	agent, clientConn := newCancellingHarness(t)
@@ -117,9 +96,7 @@ func TestSpecItemCancelForActiveSessionAndChild(t *testing.T) {
 	if err := agent.conn.Session(session.SessionID).Update(ctx, &acp.SubagentUpdate{SessionID: "child_x"}); err != nil {
 		t.Fatal(err)
 	}
-	// A request after the update is handled after it: the client's call
-	// returns after the update reached the client, and the Agent sent the
-	// update before the request arrived.
+
 	for _, sessionID := range []acp.SessionID{session.SessionID, "child_x"} {
 		if _, err := clientConn.CancelToolCall(ctx, &acp.CancelToolCallRequest{SessionID: sessionID, ToolCallID: "call_1"}); err != nil {
 			t.Errorf("tool_call/cancel for %s: %v", sessionID, err)
@@ -136,8 +113,6 @@ func TestSpecItemCancelForActiveSessionAndChild(t *testing.T) {
 	}
 }
 
-// receiveResponse reads lines until the response with the given ID, and
-// returns it. Notifications and other messages are skipped.
 func (c *rawClient) receiveResponse(id int) string {
 	c.t.Helper()
 	for {
@@ -155,7 +130,6 @@ func (c *rawClient) receiveResponse(id int) string {
 	}
 }
 
-// rawPromptClient returns a raw client with an active session "sess_1".
 func rawPromptClient(t *testing.T, strict bool, capabilities *acp.PromptCapabilities) *rawClient {
 	t.Helper()
 	options := &Options{Info: acp.Implementation{Name: "test-agent", Version: "1.0.0"}, StrictDecoding: strict}
@@ -168,13 +142,6 @@ func rawPromptClient(t *testing.T, strict bool, capabilities *acp.PromptCapabili
 	return clientConn
 }
 
-// Options.AcceptContent and AcceptMCPServer let an Agent accept the
-// custom content types and MCP transports that it advertises in a custom
-// capability. Other custom values stay rejected, and MCP server names must
-// still be unique.
-//
-// content.mdx (draft): Clients may send "custom types advertised through a
-// custom capability".
 func TestAcceptCustomContentAndMCPServers(t *testing.T) {
 	t.Parallel()
 	options := &Options{
@@ -205,13 +172,6 @@ func TestAcceptCustomContentAndMCPServers(t *testing.T) {
 	}
 }
 
-// TestSpecIdempotencyKeyValues: a present key must be a string of 1 to 255
-// characters; any other value gets -32602 and is not treated as omitted.
-// null means no key. The length counts characters, not bytes.
-//
-// prompt-lifecycle.mdx: "When present, the key is an opaque, case-sensitive
-// string of 1 to 255 characters. The Agent MUST reject any other value with
-// -32602 (Invalid params) and MUST NOT treat it as omitted."
 func TestSpecIdempotencyKeyValues(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -243,13 +203,6 @@ func TestSpecIdempotencyKeyValues(t *testing.T) {
 	}
 }
 
-// TestSpecPromptContentTypes: text and resource_link are baseline; image,
-// audio and resource need their prompt capability; a malformed known block
-// is not understood. Each rejection is -32602, without insertion.
-//
-// prompt-lifecycle.mdx: "Agents MUST reject a prompt containing a content
-// type that is neither baseline (text, resource_link) nor advertised, or
-// that they don't understand with -32602, without inserting it."
 func TestSpecPromptContentTypes(t *testing.T) {
 	t.Parallel()
 	const (
@@ -300,15 +253,6 @@ func TestSpecPromptContentTypes(t *testing.T) {
 	}
 }
 
-// TestSpecRetryCancelWithdrawsHeldPrompt: $/cancel_request for a retry of a
-// held prompt withdraws the prompt and answers every request with the key
-// with -32800; the key is then unused, and a later prompt with it is
-// inserted.
-//
-// prompt-lifecycle.mdx: "An Agent that honors $/cancel_request for any
-// pending request with the key withdraws the prompt if it is not inserted
-// yet. It then answers every pending request for that key with -32800."
-// "Errors leave the key unused."
 func TestSpecRetryCancelWithdrawsHeldPrompt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -362,14 +306,6 @@ func TestSpecRetryCancelWithdrawsHeldPrompt(t *testing.T) {
 	}
 }
 
-// TestSpecKeyReusedWithDifferentPrompt: a recorded key with a different
-// prompt does not insert a second message. The SDK answers it as a retry,
-// which the spec allows.
-//
-// prompt-lifecycle.mdx: "The Agent MUST NOT insert a second message for a
-// key it has recorded. If a request carries a recorded key with a different
-// prompt, the Agent either answers as for a retry or [...] rejects the
-// request with -32602."
 func TestSpecKeyReusedWithDifferentPrompt(t *testing.T) {
 	t.Parallel()
 	_, clientConn, recorder := newServingHarness(t)
@@ -394,7 +330,7 @@ func TestSpecKeyReusedWithDifferentPrompt(t *testing.T) {
 	if retry.MessageID != response.MessageID {
 		t.Fatalf("retry messageId %s, want %s", retry.MessageID, response.MessageID)
 	}
-	// A third prompt without the key shows that nothing ran for the reuse.
+
 	if _, err := clientConn.Prompt(ctx, textPrompt(session.SessionID, "three")); err != nil {
 		t.Fatal(err)
 	}
@@ -404,13 +340,6 @@ func TestSpecKeyReusedWithDifferentPrompt(t *testing.T) {
 	}
 }
 
-// TestSpecKeyRecognizedAfterCloseAndResume: the SDK keeps the keys of
-// inserted prompts when the session closes and is resumed on the same
-// connection, so a retry gets the original messageId and runs no turn.
-//
-// prompt-lifecycle.mdx: "For a prompt whose inserted message the Agent
-// retains, the Agent MUST recognize the key for as long as it retains the
-// message."
 func TestSpecKeyRecognizedAfterCloseAndResume(t *testing.T) {
 	t.Parallel()
 	_, clientConn, recorder := newServingHarness(t)
@@ -450,12 +379,6 @@ func TestSpecKeyRecognizedAfterCloseAndResume(t *testing.T) {
 	}
 }
 
-// TestSpecCancelWhileIdleSendsNothing: session/cancel with no foreground
-// work sends no state update and does not cancel the next prompt's turn.
-//
-// prompt-lifecycle.mdx: "No additional idle update is required when there
-// was no active foreground work." "A session/prompt received after
-// session/cancel is not cancelled by it."
 func TestSpecCancelWhileIdleSendsNothing(t *testing.T) {
 	t.Parallel()
 	_, clientConn, recorder := newServingHarness(t)
@@ -464,7 +387,7 @@ func TestSpecCancelWhileIdleSendsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The initial snapshot of SetBackground.
+
 	recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return countIdle(updates) == 1 })
 	if err := clientConn.CancelSession(ctx, &acp.CancelSessionNotification{SessionID: session.SessionID}); err != nil {
 		t.Fatal(err)
@@ -478,8 +401,6 @@ func TestSpecCancelWhileIdleSendsNothing(t *testing.T) {
 	}
 }
 
-// turnAgent is a SessionServer whose turns return what turns maps the
-// prompt text to.
 type turnAgent struct {
 	*servingAgent
 	turns map[string]func(ctx context.Context, session Session) (acp.StopReason, error)
@@ -504,14 +425,6 @@ func (a *turnAgent) ServeSession(ctx context.Context, session Session) error {
 	}
 }
 
-// TestSpecRunTurnStopReasons: RunTurn reports the stop reason the work
-// returns, including custom ones and values that the pinned schema does not
-// define, and an *Error as the error of the error
-// stop reason.
-//
-// prompt-lifecycle.mdx: "When the Agent stops foreground work for its own
-// reasons, it uses the matching reason" and "This stop reason carries the
-// failure in an error field beside stopReason".
 func TestSpecRunTurnStopReasons(t *testing.T) {
 	t.Parallel()
 	agent := &turnAgent{servingAgent: &servingAgent{finished: make(chan acp.SessionID, 8)}, turns: map[string]func(context.Context, Session) (acp.StopReason, error){
@@ -522,7 +435,7 @@ func TestSpecRunTurnStopReasons(t *testing.T) {
 			return "", &acp.Error{Code: -32000, Message: "Authentication required"}
 		},
 		"stopped": func(context.Context, Session) (acp.StopReason, error) { return acp.StopReasonCancelled, nil },
-		// A value of a newer schema is sent as it is (decision D7).
+
 		"future": func(context.Context, Session) (acp.StopReason, error) { return "paused", nil },
 	}}
 	_, clientConn, recorder := newAgentHarness(t, agent, func(conn Conn) { agent.conn = conn }, nil, nil)
@@ -557,13 +470,6 @@ func TestSpecRunTurnStopReasons(t *testing.T) {
 	}
 }
 
-// TestSpecSetBackgroundDuringRequiresAction: a background change while the
-// turn is blocked repeats requires_action, not running, and the list is on
-// every state update.
-//
-// prompt-lifecycle.mdx: "When background work starts or ends, the Agent
-// SHOULD send a repeated state_update with the current state and the updated
-// list."
 func TestSpecSetBackgroundDuringRequiresAction(t *testing.T) {
 	t.Parallel()
 	agent := &turnAgent{servingAgent: &servingAgent{finished: make(chan acp.SessionID, 8)}, turns: map[string]func(context.Context, Session) (acp.StopReason, error){
@@ -607,22 +513,12 @@ func TestSpecSetBackgroundDuringRequiresAction(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: SetBackground and SyncState report the state that the SDK tracks
-// for RunTurn only. An Agent that reports foreground work with its own
-// state updates (a PromptHandler, or Agent-initiated work) gets an idle
-// snapshot while it reported running: the Client sees a completion.
-//
-// prompt-lifecycle.mdx: "When background work starts or ends, the Agent
-// SHOULD send a repeated state_update with the current state and the updated
-// list." session-setup.mdx: "The snapshot and subsequent live state changes
-// MUST be delivered in order, without replacing a newer state with a stale
-// snapshot."
 func TestSpecSetBackgroundKeepsAgentReportedState(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	sessionID := h.newSession(t)
 	ctx := testContext(t)
-	// The testAgent reports running and idle with session.Update.
+
 	if _, err := h.client.Prompt(ctx, textPrompt(sessionID, "block")); err != nil {
 		t.Fatal(err)
 	}
@@ -636,14 +532,6 @@ func TestSpecSetBackgroundKeepsAgentReportedState(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: an unknown state_update that the Agent sends gets no background
-// list, although SetBackground set one, and the SDK keeps reporting the
-// turn as running or requires_action in later snapshots.
-//
-// prompt-lifecycle.mdx: "running, requires_action, idle, and unknown state
-// updates carry an optional background list" and "An Agent that reports
-// background work MUST include background on every state_update for the
-// session."
 func TestSpecUnknownStateCarriesBackground(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, recorder := newServingHarness(t)
@@ -652,7 +540,7 @@ func TestSpecUnknownStateCarriesBackground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ServeSession sets an empty background list.
+
 	recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return countIdle(updates) == 1 })
 	if err := agent.conn.Session(session.SessionID).Update(ctx, &acp.UnknownStateUpdate{}); err != nil {
 		t.Fatal(err)
@@ -667,13 +555,6 @@ func TestSpecUnknownStateCarriesBackground(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: a background list that the Agent sends on its own state update is
-// not remembered: the next snapshot of SetBackground, SyncState or RunTurn
-// carries the older list, so the Client sees listed work disappear.
-//
-// prompt-lifecycle.mdx: "It is a snapshot. A concrete list replaces the
-// previous one". session-setup.mdx: "without replacing a newer state with a
-// stale snapshot".
 func TestSpecAgentBackgroundListIsNotReplacedByStaleList(t *testing.T) {
 	t.Parallel()
 	agent, clientConn, recorder := newServingHarness(t)
@@ -700,9 +581,6 @@ func TestSpecAgentBackgroundListIsNotReplacedByStaleList(t *testing.T) {
 	}
 }
 
-// rawAgentPeer is the Agent side of a connection driven with raw lines, to
-// test what a client.Conn does with answers that the SDK's Agent never
-// sends.
 type rawAgentPeer struct {
 	t       *testing.T
 	writer  io.Writer
@@ -732,7 +610,6 @@ func newRawAgentPeer(t *testing.T, options *client.Options) (*rawAgentPeer, clie
 	return peer, clientConn, recorder
 }
 
-// request reads the next message and returns its method and ID.
 func (p *rawAgentPeer) request() (string, jsontext.Value) {
 	p.t.Helper()
 	lines := make(chan string, 1)
@@ -768,12 +645,6 @@ func (p *rawAgentPeer) send(line string) {
 	}
 }
 
-// TestSpecPromptResponseNeedsMessageID: the Client does not accept a
-// prompt response without a messageId.
-//
-// prompt-lifecycle.mdx: "The opaque ID of the inserted user message. This
-// field is a required, non-null string. Omission and explicit null are
-// invalid."
 func TestSpecPromptResponseNeedsMessageID(t *testing.T) {
 	t.Parallel()
 	for _, strict := range []bool{true, false} {
@@ -802,13 +673,6 @@ func TestSpecPromptResponseNeedsMessageID(t *testing.T) {
 	}
 }
 
-// TestSpecPromptInsertedAfterCancelRequest: when the caller's context ends,
-// Prompt sends $/cancel_request; an Agent that inserted the message anyway
-// answers with its messageId, and Prompt returns it, not an error.
-//
-// cancellation.mdx: "Both kinds of cancellation answer session/prompt with
-// -32800 only before the user message is inserted. Once it is inserted, the
-// Agent responds successfully with its messageId".
 func TestSpecPromptInsertedAfterCancelRequest(t *testing.T) {
 	t.Parallel()
 	peer, clientConn, _ := newRawAgentPeer(t, nil)
@@ -835,15 +699,6 @@ func TestSpecPromptInsertedAfterCancelRequest(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: when the connection ends before a prompt's answer, Prompt
-// returns ErrClosed, not ErrPromptOutcomeUnknown, although the message may
-// have been inserted. A caller that retries only on ErrPromptOutcomeUnknown
-// misses the case that the spec's retry rules are for.
-//
-// prompt-lifecycle.mdx: "A Client that never receives the response to a
-// session/prompt request cannot tell whether the message was inserted."
-// client.go: "ErrPromptOutcomeUnknown means no answer arrived and the
-// message may have been inserted."
 func TestSpecPromptOutcomeUnknownOnConnectionLoss(t *testing.T) {
 	t.Parallel()
 	peer, clientConn, _ := newRawAgentPeer(t, nil)
@@ -855,7 +710,7 @@ func TestSpecPromptOutcomeUnknownOnConnectionLoss(t *testing.T) {
 	if method, _ := peer.request(); method != acp.MethodSessionPrompt {
 		t.Fatalf("got %s", method)
 	}
-	// The Agent may have inserted the message; the connection ends first.
+
 	_ = peer.closer.Close()
 	err := <-errs
 	if !errors.Is(err, client.ErrPromptOutcomeUnknown) {
@@ -863,10 +718,6 @@ func TestSpecPromptOutcomeUnknownOnConnectionLoss(t *testing.T) {
 	}
 }
 
-// Regression (spec review 2026-12-02). Before the fix: an invalid response
-// to session/prompt, for example one with neither result nor error, makes
-// Prompt return an internal error. The Agent may have inserted the
-// message, so the outcome is unknown.
 func TestSpecPromptOutcomeUnknownOnInvalidResponse(t *testing.T) {
 	t.Parallel()
 	peer, clientConn, _ := newRawAgentPeer(t, nil)
@@ -886,13 +737,6 @@ func TestSpecPromptOutcomeUnknownOnInvalidResponse(t *testing.T) {
 	}
 }
 
-// TestSpecRetryOfTakenPromptSharesInsertion: a retry that arrives after the
-// Agent took the first request with NextPrompt, and before Insert, is not
-// held again: Insert answers both with one messageId and one turn.
-//
-// prompt-lifecycle.mdx: "A prompt with this key that is not inserted yet
-// [...]: Doesn't hold a second prompt. Answers this request when it answers
-// the first one, with the same outcome."
 func TestSpecRetryOfTakenPromptSharesInsertion(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{}, 1)
@@ -942,15 +786,6 @@ func TestSpecRetryOfTakenPromptSharesInsertion(t *testing.T) {
 	}
 }
 
-// TestSpecCancelWhileBlockedThenNewPrompt: session/cancel while the turn
-// waits for the user ends it with idle(cancelled). A prompt received after
-// the cancel, while the turn is stopping, is not withdrawn, and its turn
-// starts after that idle and is not cancelled.
-//
-// prompt-lifecycle.mdx, lifecycle examples: "Cancellation while blocked:
-// requires_action -> cancellation cleanup -> idle(cancelled)" and "A new
-// prompt B arrives while foreground work A is stopping: session/cancel ->
-// receive B -> final updates for A -> idle(cancelled) -> running for B."
 func TestSpecCancelWhileBlockedThenNewPrompt(t *testing.T) {
 	t.Parallel()
 	stopping := make(chan struct{})
@@ -1005,12 +840,6 @@ func TestSpecCancelWhileBlockedThenNewPrompt(t *testing.T) {
 	}
 }
 
-// A session/prompt that arrives while a session/close for its session is in
-// progress gets -32800: the close prevents the insertion, and the close can
-// still fail, so -32002 would be wrong.
-//
-// session-setup.mdx: when closing prevents insertion, the Agent MUST answer
-// the pending session/prompt with -32800.
 func TestSpecPromptDuringCloseIsCancelled(t *testing.T) {
 	t.Parallel()
 	closing := make(chan struct{})
