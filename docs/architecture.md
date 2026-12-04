@@ -74,6 +74,8 @@ An Agent chooses one of two prompt modes:
 - **`Serve(SessionServer)`** (recommended). The Agent runs one loop for each session. The SDK holds prompts in order, withdraws them on a cancel or a close, and sends the state updates around each turn.
 - **`ServePrompts(PromptHandler)`**. The Agent answers each prompt itself. Use it for an adapter that owns its prompt flow.
 
+**Session loop ends early.** If `ServeSession` returns while the session is active, the session stays active, and the SDK answers its open and later prompts with `-32603`. If the last state was not idle, the SDK also sends `idle` with the `error` stop reason. A close and a resume start a new loop. When the loop ends early or the session closes, a committed prompt without an answer is settled by its idempotency key through `PromptKeyLookup`. Otherwise the SDK waits `CommittedPromptGrace` for the Agent and then ends the connection.
+
 **Replay.** With a `state.Store` as the recorder, the SDK records every update that the Agent sends, and can replay a session on resume. An Agent that persists its own history gives that history to the replay.
 
 **Errors.** A handler returns an `*acp.Error` or an `ErrorCode` to send that code. Any other error sends `-32603` with a generic message, and the SDK logs the real error, so internal details do not go to the peer.
