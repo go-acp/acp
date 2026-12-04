@@ -753,7 +753,7 @@ func (s *Session) applyState(update acp.StateUpdate) {
 		case wasActive:
 			s.Completions++
 			s.LastStopReason = update.StopReason
-		case s.LastStopReason == "":
+		case update.StopReason != "":
 			s.LastStopReason = update.StopReason
 		}
 	case *acp.RunningStateUpdate:

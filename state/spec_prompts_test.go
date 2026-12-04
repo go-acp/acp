@@ -55,7 +55,7 @@ func TestSpecBlockedWorkCompletions(t *testing.T) {
 		`{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}`,
 		`{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}`,
 	)
-	if session.Completions != 1 || session.LastStopReason != acp.StopReasonCancelled {
+	if session.Completions != 1 || session.LastStopReason != acp.StopReasonEndTurn {
 		t.Fatalf("completions %d, last %q; a repeated idle with another stop reason is not a new completion", session.Completions, session.LastStopReason)
 	}
 
@@ -143,8 +143,8 @@ func TestCustomStateIsBusy(t *testing.T) {
 		`{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}`,
 		`{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}`,
 	)
-	if session.Completions != 1 || session.LastStopReason != acp.StopReasonCancelled {
-		t.Fatalf("idle, custom, idle, idle: completions %d, last stop reason %q; want 1, cancelled", session.Completions, session.LastStopReason)
+	if session.Completions != 1 || session.LastStopReason != acp.StopReasonEndTurn {
+		t.Fatalf("idle, custom, idle, idle: completions %d, last stop reason %q; want 1, end_turn", session.Completions, session.LastStopReason)
 	}
 }
 
@@ -169,5 +169,46 @@ func TestIdleSnapshotStopReason(t *testing.T) {
 	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonMaxTokens})
 	if session := store.Session(sessionID); session.LastStopReason != acp.StopReasonMaxTokens || session.Completions != 1 {
 		t.Fatalf("idle snapshot after an outcome without a reason: last stop reason %q, completions %d; want max_tokens, 1", session.LastStopReason, session.Completions)
+	}
+}
+
+func TestIdleAfterUnknownSetsStopReason(t *testing.T) {
+	t.Parallel()
+	var store Store
+	store.Apply(sessionID, &acp.RunningStateUpdate{})
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn})
+	store.Apply(sessionID, &acp.RunningStateUpdate{})
+	store.Apply(sessionID, &acp.UnknownStateUpdate{})
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonCancelled})
+	if session := store.Session(sessionID); session.LastStopReason != acp.StopReasonCancelled || session.Completions != 1 {
+		t.Fatalf("running, idle, running, unknown, idle: last stop reason %q, completions %d; want cancelled, 1", session.LastStopReason, session.Completions)
+	}
+}
+
+func TestResumeSnapshotSetsStopReason(t *testing.T) {
+	t.Parallel()
+	var store Store
+	store.ObserveResult(acp.MethodSessionNew, &acp.NewSessionRequest{Cwd: "/w"}, &acp.NewSessionResponse{SessionID: sessionID}, nil)
+	store.Apply(sessionID, &acp.RunningStateUpdate{})
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn})
+	store.Apply(sessionID, &acp.RunningStateUpdate{})
+	store.ObserveDisconnect(nil)
+	resume := &acp.ResumeSessionRequest{SessionID: sessionID, Cwd: "/w"}
+	store.ObserveCall(acp.MethodSessionResume, resume)
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonError, Error: &acp.Error{Code: acp.ErrorCodeInternalError, Message: "Internal error"}})
+	store.ObserveResult(acp.MethodSessionResume, resume, &acp.ResumeSessionResponse{}, nil)
+	if session := store.Session(sessionID); session.LastStopReason != acp.StopReasonError || session.Completions != 1 {
+		t.Fatalf("root resume snapshot: last stop reason %q, completions %d; want error, 1", session.LastStopReason, session.Completions)
+	}
+
+	store.Apply(sessionID, &acp.SubagentUpdate{SessionID: "child", State: acp.PatchValue[acp.StateUpdate](&acp.RunningStateUpdate{})})
+	store.Apply("child", &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn})
+	store.Apply("child", &acp.RunningStateUpdate{})
+	resume = &acp.ResumeSessionRequest{SessionID: sessionID, Cwd: "/w"}
+	store.ObserveCall(acp.MethodSessionResume, resume)
+	store.Apply(sessionID, &acp.SubagentUpdate{SessionID: "child", State: acp.PatchValue[acp.StateUpdate](&acp.IdleStateUpdate{StopReason: acp.StopReasonError})})
+	store.ObserveResult(acp.MethodSessionResume, resume, &acp.ResumeSessionResponse{}, nil)
+	if child := store.Session("child"); child.LastStopReason != acp.StopReasonError || child.Completions != 1 {
+		t.Fatalf("child resume snapshot: last stop reason %q, completions %d; want error, 1", child.LastStopReason, child.Completions)
 	}
 }
