@@ -1,6 +1,6 @@
 # acp
 
-A Go SDK for the [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
+A Go (golang) SDK for the [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
 This is an independent project, not affiliated with the ACP project.
 
