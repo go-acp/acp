@@ -888,6 +888,10 @@ func (s *Session) clone() *Session {
 	copied.Cursors = cloneMap(s.Cursors)
 	copied.PromptSuggestions = slices.Clone(s.PromptSuggestions)
 	copied.Children = cloneMap(s.Children)
+	for _, child := range copied.Children {
+		child.AdditionalDirectories = slices.Clone(child.AdditionalDirectories)
+		child.LastKnownBackground = slices.Clone(child.LastKnownBackground)
+	}
 
 	for _, messages := range []map[acp.MessageID]*Message{copied.UserMessages, copied.AgentMessages, copied.AgentThoughts, copied.SessionMessages} {
 		for _, message := range messages {

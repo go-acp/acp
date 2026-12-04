@@ -124,3 +124,25 @@ func TestDisconnectKeepsLastKnownState(t *testing.T) {
 		t.Errorf("resume snapshot: last known %T and %v, want none", session.LastKnownState, session.LastKnownBackground)
 	}
 }
+
+func TestLastKnownBackgroundIsNotAliased(t *testing.T) {
+	t.Parallel()
+	var store Store
+	store.ObserveResult(acp.MethodSessionNew, &acp.NewSessionRequest{Cwd: "/w"}, &acp.NewSessionResponse{SessionID: sessionID}, nil)
+	store.Apply(sessionID, &acp.SubagentUpdate{SessionID: "child"})
+	store.Apply("child", &acp.RunningStateUpdate{Background: []acp.BackgroundWork{&acp.BackgroundToolCall{ToolCallID: "call_1"}}})
+	store.ObserveDisconnect(nil)
+
+	other := &acp.BackgroundToolCall{ToolCallID: "other"}
+	store.Session(sessionID).Children["child"].LastKnownBackground[0] = other
+	store.Session("child").LastKnownBackground[0] = other
+
+	for name, background := range map[string][]acp.BackgroundWork{
+		"child entry":   store.Session(sessionID).Children["child"].LastKnownBackground,
+		"child session": store.Session("child").LastKnownBackground,
+	} {
+		if len(background) != 1 || background[0].(*acp.BackgroundToolCall).ToolCallID != "call_1" {
+			t.Errorf("%s: got %v, want call_1", name, background)
+		}
+	}
+}

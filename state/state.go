@@ -176,7 +176,7 @@ func (s *Store) syncChildLocked(session *Session) {
 			child.State = session.State
 			child.StateUnconfirmed = session.StateUnconfirmed
 			child.LastKnownState = session.LastKnownState
-			child.LastKnownBackground = session.LastKnownBackground
+			child.LastKnownBackground = slices.Clone(session.LastKnownBackground)
 		}
 	}
 }
