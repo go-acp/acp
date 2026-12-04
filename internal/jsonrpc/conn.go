@@ -19,6 +19,8 @@ type Options struct {
 	Logger *slog.Logger
 
 	DrainTimeout time.Duration
+
+	Disconnected func(err error)
 }
 
 const DefaultDrainTimeout = 5 * time.Second
@@ -28,6 +30,7 @@ type Conn struct {
 	logger       *slog.Logger
 	transport    Transport
 	drainTimeout time.Duration
+	disconnected func(err error)
 
 	writer *writer
 
@@ -62,6 +65,7 @@ const (
 	orderedRequest orderedKind = iota + 1
 	orderedNotification
 	orderedResponse
+	orderedWriteFailure
 	orderedEnd
 )
 
@@ -102,6 +106,7 @@ func New(transport Transport, options Options) *Conn {
 		logger:       logger,
 		transport:    transport,
 		drainTimeout: options.DrainTimeout,
+		disconnected: options.Disconnected,
 		writer:       newWriter(transport),
 		ordered:      make(chan orderedItem),
 		pending:      map[ID]*Call{},
@@ -396,18 +401,18 @@ func (c *Conn) send(ctx context.Context, message []byte) error {
 }
 
 func (c *Conn) failWrite(call *Call) {
-	c.mutex.Lock()
-	_, pending := c.pending[call.id]
-	delete(c.pending, call.id)
-	c.mutex.Unlock()
-	if !pending {
-		return
-	}
 	select {
-	case c.ordered <- orderedItem{kind: orderedResponse, call: call, err: call.writeErr}:
+	case c.ordered <- orderedItem{kind: orderedWriteFailure, call: call, err: call.writeErr}:
 	case <-c.inputDone:
-		call.complete(nil, call.writeErr)
 	}
+}
+
+func (c *Conn) takePending(id ID) bool {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	_, pending := c.pending[id]
+	delete(c.pending, id)
+	return pending
 }
 
 func (c *Conn) readLoop() {
@@ -549,17 +554,22 @@ func (c *Conn) orderedLoop() {
 			}
 			c.handler.Request(item.incoming.ctx, item.request, reply)
 		case orderedResponse:
-			if item.err != nil {
-				item.call.complete(nil, item.err)
-			} else if item.rpcError != nil {
+			if item.rpcError != nil {
 				item.call.complete(nil, item.rpcError)
 			} else {
 				item.call.complete(item.result, nil)
+			}
+		case orderedWriteFailure:
+			if c.takePending(item.call.id) {
+				item.call.complete(nil, item.err)
 			}
 		case orderedEnd:
 
 			c.connCancel()
 			c.failPending()
+			if c.disconnected != nil {
+				c.disconnected(c.disconnectReason())
+			}
 			close(c.inputDone)
 			return
 		}
@@ -582,8 +592,31 @@ func (c *Conn) failPending() {
 	}
 	c.mutex.Unlock()
 	for _, call := range pending {
-		call.complete(nil, err)
+		call.complete(nil, pendingError(call, err))
 	}
+}
+
+func pendingError(call *Call, closed error) error {
+	select {
+	case <-call.writeDone:
+		if call.writeErr != nil {
+			return call.writeErr
+		}
+	default:
+	}
+	return closed
+}
+
+func (c *Conn) disconnectReason() error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	switch {
+	case c.closing:
+		return nil
+	case c.readErr != nil:
+		return c.readErr
+	}
+	return io.EOF
 }
 
 func (c *Conn) replyFunc(id ID, incoming *incomingRequest) Reply {

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"reflect"
 	"sync"
@@ -30,7 +31,8 @@ type clientConn struct {
 	observer    Observer
 	cancelGrace time.Duration
 
-	sendMutex sync.Mutex
+	sendMutex    sync.Mutex
+	disconnected bool
 
 	mutex          sync.Mutex
 	initialized    *acp.InitializeResponse
@@ -59,12 +61,26 @@ func New(transport acp.Transport, handler Handler, options *Options) Conn {
 	}
 	conn.Strict = options.StrictDecoding
 	conn.Logger = logger
-	conn.RPC = jsonrpc.New(transport, jsonrpc.Options{
+	rpcOptions := jsonrpc.Options{
 		Handler: &clientDispatcher{conn: conn},
 		Logger:  logger,
-	})
+	}
+	if observer, ok := options.Observer.(DisconnectObserver); ok {
+		rpcOptions.Disconnected = func(err error) { conn.observeDisconnect(observer, err) }
+	}
+	conn.RPC = jsonrpc.New(transport, rpcOptions)
 	conn.RPC.Start()
 	return conn
+}
+
+func (c *clientConn) observeDisconnect(observer DisconnectObserver, err error) {
+	if errors.Is(err, io.EOF) {
+		err = fmt.Errorf("acp: the Agent ended the connection: %w", err)
+	}
+	c.sendMutex.Lock()
+	defer c.sendMutex.Unlock()
+	c.disconnected = true
+	observer.ObserveDisconnect(err)
 }
 
 func (c *clientConn) Close() error {
@@ -172,13 +188,8 @@ func (c *clientConn) start(ctx context.Context, method string, params, result an
 		}
 		observer.ObserveResult(method, params, decoded, nil)
 	}
-	c.sendMutex.Lock()
-	observer.ObserveCall(method, params)
-	call, err := c.RPC.RequestObserved(ctx, method, encoded, onResponse)
-	c.sendMutex.Unlock()
+	call, err := c.sendObserved(ctx, method, params, encoded, onResponse)
 	if err != nil {
-		err = acprpc.FromRPCError(err)
-		observer.ObserveResult(method, params, nil, err)
 		return nil, err
 	}
 	return &clientCall{Call: call, decode: func(jsontext.Value) error {
@@ -187,6 +198,22 @@ func (c *clientConn) start(ctx context.Context, method string, params, result an
 		}
 		return decodeErr
 	}}, nil
+}
+
+func (c *clientConn) sendObserved(ctx context.Context, method string, params any, encoded jsontext.Value, onResponse func(jsontext.Value, error)) (*jsonrpc.Call, error) {
+	c.sendMutex.Lock()
+	defer c.sendMutex.Unlock()
+	if c.disconnected {
+		return nil, acp.ErrClosed
+	}
+	c.observer.ObserveCall(method, params)
+	call, err := c.RPC.RequestObserved(ctx, method, encoded, onResponse)
+	if err != nil {
+		err = acprpc.FromRPCError(err)
+		c.observer.ObserveResult(method, params, nil, err)
+		return nil, err
+	}
+	return call, nil
 }
 
 func shallowCopy(value any) any {

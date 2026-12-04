@@ -30,6 +30,10 @@ type Observer interface {
 	ObserveResult(method string, params, result any, err error)
 }
 
+type DisconnectObserver interface {
+	ObserveDisconnect(err error)
+}
+
 const DefaultPromptCancelGrace = 5 * time.Second
 
 type Options struct {

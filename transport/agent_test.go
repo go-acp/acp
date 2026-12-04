@@ -11,6 +11,7 @@ import (
 	"github.com/go-acp/acp"
 	"github.com/go-acp/acp/agent"
 	"github.com/go-acp/acp/client"
+	"github.com/go-acp/acp/state"
 	"github.com/go-acp/acp/transport"
 )
 
@@ -112,7 +113,8 @@ func TestCommandAgent(t *testing.T) {
 func TestCommandAgentCrashDuringTurn(t *testing.T) {
 	t.Parallel()
 	agentProcess := startHelper(t, helperCommand(t, "crash-agent"), nil)
-	conn := client.New(agentProcess, silentClient{}, &client.Options{StrictDecoding: true})
+	store := new(state.Store)
+	conn := client.New(agentProcess, silentClient{}, &client.Options{StrictDecoding: true, Observer: store})
 	ctx, cancel := context.WithTimeout(t.Context(), closeLimit)
 	defer cancel()
 	if _, err := conn.Initialize(ctx, &acp.InitializeRequest{
@@ -130,4 +132,15 @@ func TestCommandAgentCrashDuringTurn(t *testing.T) {
 	checkExitError(t, conn.Wait(), 3)
 	checkExitError(t, conn.Close(), 3)
 	checkExitError(t, agentProcess.Close(), 3)
+	session := store.Session(created.SessionID)
+	if session.Lifecycle != state.LifecycleClosed || session.Activity() != state.ActivityUnconfirmed {
+		t.Errorf("session after the crash: %v and %v, want closed and unconfirmed", session.Lifecycle, session.Activity())
+	}
+	reply := session.AgentMessages["agent_1"]
+	if reply == nil || len(session.UserMessages) != 1 {
+		t.Fatalf("history after the crash: %+v", session.Timeline)
+	}
+	if text, ok := reply.Content[0].(*acp.TextContent); !ok || text.Text != "partial" {
+		t.Errorf("agent message after the crash: %+v", reply.Content)
+	}
 }

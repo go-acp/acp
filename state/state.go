@@ -482,6 +482,35 @@ func (s *Store) ObserveResult(_ string, params, result any, err error) {
 	}
 }
 
+func (s *Store) ObserveDisconnect(error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	for root := range s.resumes {
+		s.endResumeLocked(root, false)
+	}
+	var open []*Session
+	for _, session := range s.sessions {
+		if session.Lifecycle == LifecycleOpen {
+			open = append(open, session)
+		}
+	}
+	for _, session := range open {
+		session.Lifecycle = LifecycleClosed
+		session.discardState()
+		s.syncChildLocked(session)
+		for _, child := range s.descendantsLocked(session.ID) {
+			child.Capabilities = nil
+			childSession := s.sessionLocked(child.ID)
+			childSession.discardState()
+			if childSession.Lifecycle != LifecycleDeleted {
+				childSession.Lifecycle = LifecycleClosed
+			}
+			s.syncChildLocked(childSession)
+		}
+	}
+	s.notifyLocked()
+}
+
 func closeDone(err error) bool {
 	return err == nil || errors.Is(err, acp.ErrorCodeResourceNotFound) || errors.Is(err, acp.ErrInvalidResponse)
 }
