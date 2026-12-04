@@ -28,6 +28,7 @@ type promptInbox struct {
 	unanswered map[*QueuedPrompt]struct{}
 	keys       map[acp.IdempotencyKey]*keyEntry
 	closed     bool
+	failed     bool
 
 	wake chan struct{}
 }
@@ -126,6 +127,11 @@ func (q *PromptQueue) Add(call *PromptCall) {
 			return
 		}
 	}
+	if inbox.failed {
+		q.mutex.Unlock()
+		_ = call.Reject(errLoopEnded)
+		return
+	}
 	prompt := &QueuedPrompt{queue: q, inbox: inbox, session: sessionID, call: call}
 	if key != "" {
 		inbox.keys[key] = &keyEntry{pending: prompt}
@@ -144,7 +150,7 @@ func (q *PromptQueue) watch(call *PromptCall, prompt *QueuedPrompt) {
 		if prompt.answered || prompt.committed || call.Answered() {
 			return
 		}
-		q.withdrawLocked(prompt)
+		q.rejectLocked(prompt, acprpc.ErrRequestCancelled)
 	})
 }
 
@@ -209,7 +215,7 @@ func (q *PromptQueue) Reopen(sessionID acp.SessionID) {
 	q.mutex.Lock()
 	defer q.mutex.Unlock()
 	inbox := q.inbox(sessionID)
-	inbox.closed = false
+	inbox.closed, inbox.failed = false, false
 	inbox.signal()
 }
 
@@ -226,22 +232,35 @@ func (q *PromptQueue) Forget(sessionID acp.SessionID) {
 
 func (q *PromptQueue) cancelLocked(inbox *promptInbox) {
 
-	for prompt := range maps.Clone(inbox.unanswered) {
-		if !prompt.committed {
-			q.withdrawLocked(prompt)
-		}
-	}
+	q.rejectUncommittedLocked(inbox, acprpc.ErrRequestCancelled)
 	inbox.signal()
 }
 
-func (q *PromptQueue) withdrawLocked(prompt *QueuedPrompt) {
+func (q *PromptQueue) rejectUncommittedLocked(inbox *promptInbox, rejection error) {
+	for prompt := range maps.Clone(inbox.unanswered) {
+		if !prompt.committed {
+			q.rejectLocked(prompt, rejection)
+		}
+	}
+}
+
+func (q *PromptQueue) rejectLocked(prompt *QueuedPrompt, rejection error) {
 	if prompt.answered {
 		return
 	}
 	prompt.forgetLocked()
 	for _, call := range append([]*PromptCall{prompt.call}, prompt.retries...) {
-		_ = call.Reject(acprpc.ErrRequestCancelled)
+		_ = call.Reject(rejection)
 	}
+}
+
+func (q *PromptQueue) fail(sessionID acp.SessionID) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	inbox := q.inbox(sessionID)
+	inbox.failed = true
+	q.rejectUncommittedLocked(inbox, errLoopEnded)
+	inbox.signal()
 }
 
 func (p *QueuedPrompt) forgetLocked() {

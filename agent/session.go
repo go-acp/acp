@@ -20,6 +20,7 @@ type sessionRuntime struct {
 	cancel context.CancelFunc
 
 	serveDone chan struct{}
+	stopping  bool
 
 	turnCancel context.CancelFunc
 	turnDone   chan struct{}
@@ -495,17 +496,24 @@ func (c *agentConn) prepareServing(sessionID acp.SessionID) func() {
 	}
 	ctx, cancel := context.WithCancel(c.RPC.Context())
 	done := make(chan struct{})
-	runtime.ctx, runtime.cancel, runtime.serveDone = ctx, cancel, done
+	runtime.ctx, runtime.cancel, runtime.serveDone, runtime.stopping = ctx, cancel, done, false
 	runtime.mutex.Unlock()
 	c.queue.Reopen(sessionID)
 	return func() {
 		c.RPC.Go(func() {
 			defer close(done)
-			if err := server.ServeSession(ctx, session); err != nil && ctx.Err() == nil {
-				c.Logger.Warn("acp: ServeSession returned while the session is active", slog.String("session", string(sessionID)), slog.String("error", err.Error()))
+			err := server.ServeSession(ctx, session)
+			if session.loopEndedEarly(ctx) {
+				c.failSession(session, err)
 			}
 		})
 	}
+}
+
+func (s *agentSession) loopEndedEarly(ctx context.Context) bool {
+	s.runtime.mutex.Lock()
+	defer s.runtime.mutex.Unlock()
+	return !s.runtime.stopping && ctx.Err() == nil
 }
 
 func (c *agentConn) stopServing(sessionID acp.SessionID) {
@@ -514,10 +522,13 @@ func (c *agentConn) stopServing(sessionID acp.SessionID) {
 		c.session(sessionID).cancelTurnAndWait()
 		return
 	}
-	c.queue.Close(sessionID)
 	session := c.session(sessionID)
-	session.cancelTurn()
 	runtime := session.runtime
+	runtime.mutex.Lock()
+	runtime.stopping = true
+	runtime.mutex.Unlock()
+	c.queue.Close(sessionID)
+	session.cancelTurn()
 	runtime.mutex.Lock()
 	cancel, done := runtime.cancel, runtime.serveDone
 	runtime.mutex.Unlock()
