@@ -178,6 +178,20 @@ func (c *agentConn) checkAgent(agent Handler) error {
 			return fmt.Errorf("acp: %s is advertised but the Agent does not implement %s", check.capability, check.iface)
 		}
 	}
+	agentCapabilities := c.options.Capabilities
+	unsupported := []struct {
+		advertised bool
+		capability string
+	}{
+		{agentCapabilities.Providers != nil, "providers"},
+		{agentCapabilities.Auth != nil && agentCapabilities.Auth.Status != nil, "auth.status"},
+		{capabilities != nil && capabilities.MCP != nil && capabilities.MCP.ACP != nil, "session.mcp.acp"},
+	}
+	for _, check := range unsupported {
+		if check.advertised {
+			return fmt.Errorf("acp: %s is advertised but the SDK does not implement it", check.capability)
+		}
+	}
 	if len(c.options.AuthMethods) > 0 {
 		if _, ok := agent.(Authenticator); !ok {
 			return errors.New("acp: authMethods are advertised but the Agent does not implement Authenticator")

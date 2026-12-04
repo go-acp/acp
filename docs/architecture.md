@@ -82,4 +82,4 @@ An Agent chooses one of two prompt modes:
 - When a root session closes, the SDK does not wait for the turns of its children. Their late updates are dropped.
 - Agent capabilities are static. An Agent cannot choose capabilities or auth methods for each Client.
 - Unknown members of known objects are dropped, so a proxy cannot forward them unchanged.
-- These unstable features are not implemented yet: providers, auth status, MCP over ACP, and proxy chains. The SDK answers them with `-32601`.
+- These unstable features are not implemented yet: providers, auth status, MCP over ACP, and proxy chains. The SDK answers them with `-32601`, and `Serve` refuses an Agent that advertises their capabilities.
