@@ -1,0 +1,29 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "ListRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The list name. The empty string is a valid name.",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "The page to read. The empty string is a valid cursor.",
+          "type": ["string", "null"]
+        },
+        "limit": {"type": ["integer", "null"]}
+      },
+      "required": ["name"]
+    },
+    "ListResponse": {"type": "object", "properties": {}}
+  },
+  "x-methods": {
+    "agent": {
+      "list": {
+        "request": "#/$defs/ListRequest",
+        "result": "#/$defs/ListResponse"
+      }
+    }
+  }
+}

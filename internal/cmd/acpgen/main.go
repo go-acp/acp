@@ -12,16 +12,19 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "acpgen: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	schemaDir := flag.String("schema", "schema", "directory with schema.json, schema.unstable.json and VERSION")
-	outputDir := flag.String("out", ".", "output directory")
-	flag.Parse()
+func run(args []string) error {
+	flags := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
+	schemaDir := flags.String("schema", "schema", "directory with schema.json, schema.unstable.json and VERSION")
+	outputDir := flags.String("out", ".", "output directory")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
 
 	version, err := readVersion(filepath.Join(*schemaDir, "VERSION"))
 	if err != nil {

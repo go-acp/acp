@@ -1,0 +1,4 @@
+{
+  "$defs": {"SessionUpdate": {"type": "string"}, "Size": {"type": "string"}},
+  "x-methods": {}
+}

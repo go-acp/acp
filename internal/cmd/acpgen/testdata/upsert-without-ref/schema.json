@@ -1,0 +1,13 @@
+{
+  "$defs": {
+    "SessionUpdate": {
+      "anyOf": [
+        {
+          "properties": {"kind": {"const": "note"}, "text": {"type": "string"}},
+          "x-state": {"session": [{"action": "upsert", "target": "note"}]}
+        }
+      ]
+    }
+  },
+  "x-methods": {}
+}

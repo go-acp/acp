@@ -1,0 +1,24 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "PaintRequest": {
+      "type": "object",
+      "properties": {"colors": {"type": "array", "items": {"$ref": "#/$defs/Color"}}}
+    },
+    "PaintResponse": {"type": "object", "properties": {}},
+    "Color": {
+      "oneOf": [
+        {"type": "string", "const": "red"},
+        {"type": "string", "const": "blue"}
+      ]
+    }
+  },
+  "x-methods": {
+    "agent": {
+      "paint": {
+        "request": "#/$defs/PaintRequest",
+        "result": "#/$defs/PaintResponse"
+      }
+    }
+  }
+}

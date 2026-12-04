@@ -1,0 +1,13 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "Thing": {
+      "type": "object",
+      "properties": {"a": {"type": "string"}},
+      "x-state": {
+        "session": [{"action": "upsert", "target": "ghost", "value": "a"}]
+      }
+    }
+  },
+  "x-methods": {}
+}

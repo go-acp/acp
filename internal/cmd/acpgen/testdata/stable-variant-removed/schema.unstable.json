@@ -1,0 +1,24 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "Shape": {
+      "anyOf": [
+        {
+          "properties": {"kind": {"const": "circle"}},
+          "allOf": [{"$ref": "#/$defs/Circle"}]
+        }
+      ]
+    },
+    "Circle": {
+      "type": "object",
+      "properties": {"radius": {"type": "integer"}},
+      "required": ["radius"]
+    },
+    "Square": {
+      "type": "object",
+      "properties": {"radius": {"type": "integer"}},
+      "required": ["radius"]
+    }
+  },
+  "x-methods": {}
+}

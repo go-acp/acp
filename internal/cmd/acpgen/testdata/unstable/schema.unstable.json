@@ -1,0 +1,42 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "Color": {
+      "oneOf": [
+        {"type": "string", "const": "red"},
+        {"type": "string", "const": "green"}
+      ]
+    },
+    "PaintRequest": {
+      "description": "Paints a wall, with a draft description.",
+      "type": "object",
+      "properties": {
+        "color": {"$ref": "#/$defs/Color"},
+        "brush": {
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe brush to use.",
+          "anyOf": [{"$ref": "#/$defs/Brush"}, {"type": "null"}]
+        }
+      },
+      "required": ["color"]
+    },
+    "PaintResponse": {"type": "object", "properties": {}},
+    "Brush": {
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nA brush.",
+      "type": "object",
+      "properties": {"width": {"type": "integer"}},
+      "required": ["width"]
+    }
+  },
+  "x-methods": {
+    "agent": {
+      "paint": {
+        "request": "#/$defs/PaintRequest",
+        "result": "#/$defs/PaintResponse"
+      },
+      "paint/preview": {
+        "request": "#/$defs/PaintRequest",
+        "result": "#/$defs/PaintResponse"
+      }
+    }
+  }
+}

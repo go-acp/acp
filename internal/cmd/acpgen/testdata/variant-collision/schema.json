@@ -1,0 +1,23 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "Shape": {
+      "anyOf": [
+        {
+          "properties": {"kind": {"const": "circle"}},
+          "allOf": [{"$ref": "#/$defs/Round"}]
+        },
+        {
+          "properties": {"kind": {"const": "round"}},
+          "allOf": [{"$ref": "#/$defs/Round"}]
+        }
+      ]
+    },
+    "Round": {
+      "type": "object",
+      "properties": {"radius": {"type": "integer"}},
+      "required": ["radius"]
+    }
+  },
+  "x-methods": {}
+}

@@ -1,0 +1,12 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "Color": {
+      "oneOf": [
+        {"type": "string", "const": "red"},
+        {"type": "string", "const": "blue"}
+      ]
+    }
+  },
+  "x-methods": {}
+}

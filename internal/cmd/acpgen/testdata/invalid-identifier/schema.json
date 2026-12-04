@@ -1,0 +1,15 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "PaintRequest": {"type": "object", "properties": {"2d": {"type": "boolean"}}},
+    "PaintResponse": {"type": "object", "properties": {}}
+  },
+  "x-methods": {
+    "agent": {
+      "paint": {
+        "request": "#/$defs/PaintRequest",
+        "result": "#/$defs/PaintResponse"
+      }
+    }
+  }
+}

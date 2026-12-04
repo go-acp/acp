@@ -1,0 +1,37 @@
+{
+  "$defs": {
+    "SessionUpdate": {"type": "string"},
+    "Option": {
+      "type": "object",
+      "properties": {"id": {"type": "string"}},
+      "required": ["id"],
+      "anyOf": [
+        {
+          "properties": {
+            "type": {"type": "string", "const": "text"},
+            "value": {"type": "string"}
+          },
+          "required": ["type", "value"]
+        },
+        {
+          "properties": {
+            "type": {"type": "string", "const": "count"},
+            "value": {"type": "integer"}
+          },
+          "required": ["type", "value"]
+        }
+      ]
+    },
+    "SetRequest": {
+      "type": "object",
+      "properties": {"option": {"$ref": "#/$defs/Option"}},
+      "required": ["option"]
+    },
+    "SetResponse": {"type": "object", "properties": {}}
+  },
+  "x-methods": {
+    "agent": {
+      "set": {"request": "#/$defs/SetRequest", "result": "#/$defs/SetResponse"}
+    }
+  }
+}
