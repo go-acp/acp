@@ -228,6 +228,8 @@ type Usage struct {
 type Session struct {
 	ID acp.SessionID
 
+	Parent acp.SessionID
+
 	Timeline        []EntityRef
 	UserMessages    map[acp.MessageID]*Message
 	AgentMessages   map[acp.MessageID]*Message

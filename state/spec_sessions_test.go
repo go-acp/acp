@@ -1,6 +1,7 @@
 package state
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/go-acp/acp"
@@ -190,8 +191,8 @@ func TestSessionLifecycle(t *testing.T) {
 	if got := store.Session(sessionID).Lifecycle; got != LifecycleOpen {
 		t.Fatalf("after session/new: %v, want open", got)
 	}
-	if got := store.Session("child").Lifecycle; got != LifecycleUnknown {
-		t.Fatalf("a live child: %v, want unknown", got)
+	if got := store.Session("child").Lifecycle; got != LifecycleOpen {
+		t.Fatalf("a live child: %v, want open", got)
 	}
 
 	closeRequest := &acp.CloseSessionRequest{SessionID: sessionID}
@@ -229,6 +230,68 @@ func TestSessionLifecycle(t *testing.T) {
 	if got := store.Session(sessionID).Lifecycle; got != LifecycleDeleted {
 		t.Fatalf("a close after the delete: %v, want deleted", got)
 	}
+}
+
+func TestChildLifecycle(t *testing.T) {
+	t.Parallel()
+	var store Store
+	lifecycles := func() string {
+		var parts []string
+		for _, id := range []acp.SessionID{sessionID, "a", "b", "a1"} {
+			parts = append(parts, string(id)+"="+store.Session(id).Lifecycle.String())
+		}
+		return strings.Join(parts, " ")
+	}
+	expect := func(step, want string) {
+		t.Helper()
+		if got := lifecycles(); got != want {
+			t.Fatalf("%s: got %s, want %s", step, got, want)
+		}
+	}
+	announce := func(parent, child acp.SessionID) {
+		store.Apply(parent, &acp.SubagentUpdate{SessionID: child})
+	}
+
+	announce(sessionID, "a")
+	announce(sessionID, "b")
+	announce("a", "a1")
+	expect("before the root opens", "s1=unknown a=unknown b=unknown a1=unknown")
+	store.ObserveResult(acp.MethodSessionNew, &acp.NewSessionRequest{Cwd: "/w"}, &acp.NewSessionResponse{SessionID: sessionID}, nil)
+	expect("after session/new", "s1=open a=open b=open a1=open")
+	if parent := store.Session("a1").Parent; parent != "a" {
+		t.Fatalf("a1 parent: got %q, want a", parent)
+	}
+	if parent := store.Session(sessionID).Parent; parent != "" {
+		t.Fatalf("root parent: got %q, want none", parent)
+	}
+
+	store.Apply("a", &acp.IdleStateUpdate{StopReason: acp.StopReasonCancelled})
+	store.Apply("a1", &acp.UnknownStateUpdate{})
+	store.Apply(sessionID, &acp.SubagentUpdate{SessionID: "b", State: acp.PatchValue[acp.StateUpdate](&acp.IdleStateUpdate{})})
+	expect("after idle, cancel and unknown", "s1=open a=open b=open a1=open")
+
+	store.ObserveResult(acp.MethodSessionClose, &acp.CloseSessionRequest{SessionID: sessionID}, &acp.CloseSessionResponse{}, nil)
+	expect("after the root close", "s1=closed a=closed b=closed a1=closed")
+	announce(sessionID, "b")
+	expect("a late announcement after the close", "s1=closed a=closed b=closed a1=closed")
+
+	resume := &acp.ResumeSessionRequest{SessionID: sessionID, Cwd: "/w", ReplayFrom: &acp.ReplayFromStart{}}
+	store.ObserveCall(acp.MethodSessionResume, resume)
+	announce(sessionID, "a")
+	expect("during the resume", "s1=closed a=closed b=closed a1=closed")
+	store.ObserveResult(acp.MethodSessionResume, resume, nil, acp.NewError(acp.ErrorCodeInternalError, "Internal error"))
+	expect("after a failed resume", "s1=closed a=closed b=closed a1=closed")
+
+	resume = &acp.ResumeSessionRequest{SessionID: sessionID, Cwd: "/w", ReplayFrom: &acp.ReplayFromStart{}}
+	store.ObserveCall(acp.MethodSessionResume, resume)
+	announce(sessionID, "a")
+	store.ObserveResult(acp.MethodSessionResume, resume, &acp.ResumeSessionResponse{}, nil)
+	expect("after a resume that names a", "s1=open a=open b=closed a1=closed")
+	announce("a", "a1")
+	expect("after a live announcement of a1", "s1=open a=open b=closed a1=open")
+
+	store.ObserveDisconnect(nil)
+	expect("after the disconnect", "s1=closed a=closed b=closed a1=closed")
 }
 
 func TestChangedCoversCallResults(t *testing.T) {

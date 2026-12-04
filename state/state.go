@@ -27,6 +27,8 @@ type Store struct {
 	latestResume map[acp.SessionID]any
 
 	parents map[acp.SessionID]acp.SessionID
+
+	opensWith map[acp.SessionID]acp.SessionID
 }
 
 type resumeRequest struct {
@@ -80,6 +82,7 @@ func (s *Store) Apply(sessionID acp.SessionID, update acp.SessionUpdate) {
 		}
 		s.parents[subagent.SessionID] = sessionID
 		s.applyChildStateLocked(subagent, !known)
+		s.openChildLocked(sessionID, subagent.SessionID)
 	case acp.StateUpdate:
 		session.apply(update)
 		s.syncChildLocked(session)
@@ -101,6 +104,65 @@ func (s *Store) applyChildStateLocked(update *acp.SubagentUpdate, isNew bool) {
 		child.StateUnconfirmed = true
 	}
 	s.syncChildLocked(child)
+}
+
+func (s *Store) rootLocked(sessionID acp.SessionID) acp.SessionID {
+	seen := map[acp.SessionID]bool{sessionID: true}
+	for {
+		parentID, ok := s.parents[sessionID]
+		if !ok || seen[parentID] {
+			return sessionID
+		}
+		seen[parentID] = true
+		sessionID = parentID
+	}
+}
+
+func (s *Store) openChildLocked(parentID, childID acp.SessionID) {
+	child := s.sessionLocked(childID)
+	child.Parent = parentID
+	if child.Lifecycle == LifecycleDeleted {
+		return
+	}
+	rootID := s.rootLocked(childID)
+	root := s.sessions[rootID]
+	resuming := s.resumes[rootID] != nil
+	switch {
+	case root != nil && root.Lifecycle == LifecycleOpen && !resuming:
+		child.Lifecycle = LifecycleOpen
+		delete(s.opensWith, childID)
+		return
+	case !resuming && root != nil && root.Lifecycle != LifecycleUnknown:
+		return
+	}
+	if s.opensWith == nil {
+		s.opensWith = map[acp.SessionID]acp.SessionID{}
+	}
+	s.opensWith[childID] = rootID
+}
+
+func (s *Store) takeWaitingLocked(rootID acp.SessionID) []acp.SessionID {
+	var waiting []acp.SessionID
+	for childID, waitsFor := range s.opensWith {
+		if waitsFor == rootID {
+			delete(s.opensWith, childID)
+			waiting = append(waiting, childID)
+		}
+	}
+	return waiting
+}
+
+func (s *Store) settleChildrenLocked(rootID acp.SessionID, opened bool) {
+	for _, childID := range s.takeWaitingLocked(rootID) {
+		child := s.sessions[childID]
+		switch {
+		case child == nil || child.Lifecycle == LifecycleDeleted:
+		case opened:
+			child.Lifecycle = LifecycleOpen
+		case child.Lifecycle != LifecycleOpen:
+			child.Lifecycle = LifecycleClosed
+		}
+	}
 }
 
 func (s *Store) syncChildLocked(session *Session) {
@@ -234,6 +296,7 @@ func (s *Store) applySetupLocked(sessionID acp.SessionID, options []acp.SessionC
 	session.ConfigOptions = slices.Clone(options)
 	session.AvailableCommands = slices.Clone(commands)
 	session.Lifecycle = LifecycleOpen
+	s.settleChildrenLocked(sessionID, true)
 	s.notifyLocked()
 }
 
@@ -253,6 +316,7 @@ func (s *Store) closeSession(sessionID acp.SessionID, deleted bool) {
 	session.stopBackground()
 	session.Background = []acp.BackgroundWork{}
 	session.BackgroundReported = true
+	s.settleChildrenLocked(sessionID, false)
 	for _, child := range s.descendantsLocked(sessionID) {
 		child.Capabilities = nil
 		childSession := s.sessionLocked(child.ID)
@@ -293,6 +357,7 @@ func (s *Store) beginResume(sessionID acp.SessionID, options resumeOptions) {
 		s.latestResume = map[acp.SessionID]any{}
 	}
 	s.latestResume[sessionID] = options.Request
+	s.takeWaitingLocked(sessionID)
 
 	if s.resumes[sessionID] != nil {
 		s.endResumeLocked(sessionID, false)
@@ -323,6 +388,7 @@ func (s *Store) failResume(sessionID acp.SessionID, request any) {
 	}
 	s.endResumeLocked(sessionID, false)
 	s.discardChildStateLocked(sessionID)
+	s.settleChildrenLocked(sessionID, false)
 	s.notifyLocked()
 }
 
@@ -364,6 +430,8 @@ func (s *Store) forgetLocked(sessionID acp.SessionID) {
 	delete(s.resumes, sessionID)
 	delete(s.resumeOf, sessionID)
 	delete(s.latestResume, sessionID)
+	delete(s.opensWith, sessionID)
+	s.takeWaitingLocked(sessionID)
 }
 
 func (s *Store) History(sessionID acp.SessionID) []acp.SessionUpdate {
@@ -490,6 +558,7 @@ func (s *Store) ObserveDisconnect(error) {
 	for root := range s.resumes {
 		s.endResumeLocked(root, false)
 	}
+	clear(s.opensWith)
 	var open []*Session
 	for _, session := range s.sessions {
 		if session.Lifecycle == LifecycleOpen || session.Lifecycle == LifecycleUnknown {
