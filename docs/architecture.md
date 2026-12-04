@@ -1,0 +1,85 @@
+# Architecture
+
+How the SDK works, and which protocol rules it enforces for you. The package docs have the API details.
+
+## Packages
+
+```
+acp                  protocol types, errors, Transport
+client               the Client side
+agent                the Agent side
+transport            stdio, subprocess and in-process transports
+state                optional session state and replay history
+internal/acprpc      what client and agent share
+internal/jsonrpc     bidirectional JSON-RPC 2.0 runtime
+internal/cmd/acpgen  code generator for the pinned schema
+```
+
+Imports go one way: `internal/jsonrpc` <- `acp` <- `internal/acprpc` <- `client`, `agent`. `client` and `agent` do not import each other. `state` imports only `acp`, and fits both sides through their interfaces.
+
+The connections and the session handle are interfaces, so a test can use a fake. A fake should embed the interface, so that methods added later do not break it. New optional hooks arrive as new optional interfaces, not as new methods on existing interfaces.
+
+The SDK version and the ACP protocol version are not related.
+
+## Connection model
+
+Each connection runs a read goroutine, an ordered goroutine, a writer goroutine, and one goroutine for each incoming request.
+
+- **Notifications** run their handler in receive order, one at a time. This gives backpressure to the peer.
+- **Requests** do a short admission step in receive order, then run their handler in its own goroutine. For example, a prompt received before `session/cancel` is withdrawn, and a prompt received after it is not.
+- **Responses** complete their call in receive order. So a call returns only after all earlier notifications are handled, for example the replay of a resume.
+
+**A handler that runs in receive order must not wait for the peer**, because the response is in the queue behind it. A call made from such a handler fails at once with `ErrBlockingCall`. To call the peer, start a goroutine with its own context.
+
+Outgoing notifications and calls wait until their message is written. Replies do not wait, so the read path never waits for the peer.
+
+## Cancellation
+
+- When the context of a call ends, the SDK sends `$/cancel_request` and the call returns `ctx.Err()`.
+- A prompt is different, because an inserted prompt is a success. After a cancel, the SDK waits a short time for the outcome. If no outcome comes, the call returns `ErrPromptOutcomeUnknown`. The SDK sets an idempotency key on each prompt, so a retry is safe.
+- An incoming `$/cancel_request` cancels the handler's context. The handler must still return.
+
+## Shutdown and transports
+
+- `Close` stops the connection at once and does not wait for handlers, so a handler can call it.
+- `Wait` (Client) and `Serve` (Agent) return at the end of input, after the handlers finish and the queued messages are written.
+- A `Transport` carries whole messages. The stdio transports frame one message per line, and drop a message that is too large with `-32600`.
+- An Agent writes logs to standard error, never to standard output.
+
+## Client
+
+- The Client gets session updates in receive order, and permission requests in their own goroutines, so it can wait for the user.
+- Calls check initialization and the Agent's capabilities before they send.
+- `state.Store` applies the session updates as the spec defines. It gives a UI the current messages, tool calls, plans, children and activity of each session, and tells it when something changes.
+- `PermissionQueue` and `ElicitationQueue` hold open requests for a UI, and drop the requests that the Agent withdraws.
+
+## Agent
+
+The SDK answers `initialize`, and enforces the rules that do not depend on the Agent's logic:
+
+- version negotiation, initialization order, and capability checks
+- request checks, such as absolute paths, MCP transports, prompt content types and idempotency keys
+- the error codes for unknown sessions and for requests that name a child session
+- the session lifecycle: resume, close and delete of one session run one at a time. Before the close response, the SDK cancels the turn, answers open prompts, and cancels pending permission requests.
+
+An Agent chooses one of two prompt modes:
+
+- **`Serve(SessionServer)`** (recommended). The Agent runs one loop for each session. The SDK holds prompts in order, withdraws them on a cancel or a close, and sends the state updates around each turn.
+- **`ServePrompts(PromptHandler)`**. The Agent answers each prompt itself. Use it for an adapter that owns its prompt flow.
+
+**Replay.** With a `state.Store` as the recorder, the SDK records every update that the Agent sends, and can replay a session on resume. An Agent that persists its own history gives that history to the replay.
+
+**Errors.** A handler returns an `*acp.Error` or an `ErrorCode` to send that code. Any other error sends `-32603` with a generic message, and the SDK logs the real error, so internal details do not go to the peer.
+
+**Unstable methods.** Each implemented unstable method has its own optional interface. Without the capability, the Agent answers it with `-32601`, and the Client does not send it.
+
+## Known limitations
+
+- Decoding a large nested message costs about five times plain `encoding/json/v2`.
+- A notification handler that blocks stops the connection.
+- The stdio transport cannot interrupt a blocked read of standard input or a blocked write to standard output. Both end with the process.
+- A close waits for the session loop to return, with no time limit.
+- When a root session closes, the SDK does not wait for the turns of its children. Their late updates are dropped.
+- Agent capabilities are static. An Agent cannot choose capabilities or auth methods for each Client.
+- Unknown members of known objects are dropped, so a proxy cannot forward them unchanged.
+- These unstable features are not implemented yet: providers, auth status, MCP over ACP, and proxy chains. The SDK answers them with `-32601`.

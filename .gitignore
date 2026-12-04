@@ -1,0 +1,7 @@
+# Local Claude Code state and agent worktrees.
+/.claude/
+
+# Editors and operating systems.
+.DS_Store
+.idea/
+.vscode/
