@@ -35,6 +35,7 @@ func (s *agentSession) reportLoopEnd() {
 		Background: s.backgroundLocked(),
 	}
 	runtime.reported = foregroundIdle
+	runtime.lastStopReason, runtime.lastError = idle.StopReason, idle.Error
 	wait, err := s.queueState(idle, nil)
 	runtime.mutex.Unlock()
 	if err == nil {

@@ -33,6 +33,9 @@ type sessionRuntime struct {
 	reported      foregroundState
 	reportedOther acp.SessionUpdate
 
+	lastStopReason acp.StopReason
+	lastError      *acp.Error
+
 	inserts       uint64
 	lastInserted  uint64
 	cancelledUpTo uint64
@@ -155,6 +158,7 @@ func (s *agentSession) RunTurn(ctx context.Context, work func(ctx context.Contex
 		idle.StopReason = acp.StopReasonEndTurn
 	}
 	runtime.turnCancel, runtime.turnDone, runtime.reported = nil, nil, foregroundIdle
+	runtime.lastStopReason, runtime.lastError = idle.StopReason, idle.Error
 
 	runtime.consumedUpTo = runtime.lastInserted
 	wait, err = s.queueState(idle, nil)
@@ -232,7 +236,52 @@ func (s *agentSession) currentStateLocked() acp.SessionUpdate {
 
 		return s.runtime.reportedOther
 	}
-	return &acp.IdleStateUpdate{Background: s.backgroundLocked()}
+	return &acp.IdleStateUpdate{StopReason: s.runtime.lastStopReason, Error: s.runtime.lastError, Background: s.backgroundLocked()}
+}
+
+func (s *agentSession) RestoreState(update acp.StateUpdate) error {
+	if update == nil {
+		return errors.New("acp: RestoreState needs a state")
+	}
+	runtime := s.runtime
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	if runtime.turnCancel != nil {
+		return errors.New("acp: RestoreState while a turn runs in this session")
+	}
+	runtime.lastStopReason, runtime.lastError = "", nil
+	switch state := update.(type) {
+	case *acp.IdleStateUpdate:
+		runtime.reported = foregroundIdle
+		runtime.lastStopReason, runtime.lastError = state.StopReason, state.Error
+	case *acp.RunningStateUpdate:
+		runtime.reported = foregroundRunning
+	case *acp.RequiresActionStateUpdate:
+		runtime.reported = foregroundRequiresAction
+	case *acp.UnknownStateUpdate:
+		runtime.reported = foregroundUnknown
+	case *acp.OtherStateUpdate:
+		runtime.reported, runtime.reportedOther = foregroundOther, state
+	}
+	if background := backgroundOf(update); background != nil {
+		runtime.background = append([]acp.BackgroundWork{}, background...)
+		runtime.backgroundSet = true
+	}
+	return nil
+}
+
+func backgroundOf(update acp.StateUpdate) []acp.BackgroundWork {
+	switch update := update.(type) {
+	case *acp.IdleStateUpdate:
+		return update.Background
+	case *acp.RunningStateUpdate:
+		return update.Background
+	case *acp.RequiresActionStateUpdate:
+		return update.Background
+	case *acp.UnknownStateUpdate:
+		return update.Background
+	}
+	return nil
 }
 
 func (s *agentSession) queueState(update acp.SessionUpdate, meta acp.Meta) (func(context.Context) error, error) {
@@ -321,6 +370,7 @@ func (s *agentSession) updateState(ctx context.Context, update acp.SessionUpdate
 		}
 	case *acp.IdleStateUpdate:
 		runtime.reported = foregroundIdle
+		runtime.lastStopReason, runtime.lastError = state.StopReason, state.Error
 		if background, filled := fill(state.Background); filled {
 			copied := *state
 			copied.Background = background

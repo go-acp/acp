@@ -151,6 +151,8 @@ type Session interface {
 
 	SyncState(ctx context.Context) error
 
+	RestoreState(state acp.StateUpdate) error
+
 	Replay(ctx context.Context, history []acp.SessionUpdate) error
 
 	ID() acp.SessionID
