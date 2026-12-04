@@ -1,8 +1,8 @@
 # acp
 
-An experimental Go SDK for the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), protocol version 2.
+A Go SDK for the [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
-This project is not affiliated with the ACP project. The API is not stable.
+This is an independent project, not affiliated with the ACP project.
 
 ```
 go get github.com/go-acp/acp@latest
@@ -12,8 +12,8 @@ Requires Go 1.27. No dependencies outside the standard library.
 
 ## Status
 
-- **Protocol:** ACP version 2 only. The SDK tracks the unreleased v2 schema on upstream `main`, to test spec changes before they are released. The pinned commit is in [`schema/VERSION`](schema/VERSION).
-- **Unstable features:** the types cover the unstable schema too, and their docs mark these items `Unstable:`. Some unstable methods are not implemented yet. See [the known limitations](docs/architecture.md#known-limitations).
+- **Protocol:** ACP version 2. The SDK tracks the v2 schema on upstream `main`, ahead of the v2 releases. The pinned commit is in [`schema/VERSION`](schema/VERSION). Items that only the unstable schema has are marked `Unstable:` in their docs.
+- **Versioning:** until v1.0.0, a minor release can change the API.
 - **Conformance:** an example agent built on the SDK passes the official [`acp-tck`](https://github.com/agentclientprotocol/acp-tck) in v2 mode, and interoperates with the official TypeScript and Rust SDKs.
 
 ## Packages

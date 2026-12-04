@@ -19,7 +19,7 @@
 //     output, and Agent subprocesses.
 //   - package state: a Client's view of its sessions, built from updates.
 //
-// This module is experimental and is not affiliated with the ACP project.
+// This module is an independent project, not affiliated with the ACP project.
 package acp
 
 //go:generate go run ./internal/cmd/acpgen -schema schema -out .
