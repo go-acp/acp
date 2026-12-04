@@ -134,8 +134,5 @@ func (s *agentSession) call(ctx context.Context, method string, params, result a
 		}
 		return acprpc.FromRPCError(err)
 	}
-	if err := conn.Decode(raw, result); err != nil {
-		return fmt.Errorf("acp: %s: decode result: %w", method, err)
-	}
-	return nil
+	return conn.DecodeResult(method, raw, result)
 }

@@ -13,6 +13,8 @@ var (
 
 	ErrBlockingCall = jsonrpc.ErrBlockingCall
 
+	ErrInvalidResponse = jsonrpc.ErrInvalidResponse
+
 	ErrNotInitialized = errors.New("acp: the connection is not initialized")
 
 	ErrNotSupported = errors.New("acp: the peer did not advertise this capability")

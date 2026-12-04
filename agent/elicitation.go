@@ -135,10 +135,7 @@ func (c *agentConn) callFor(ctx context.Context, params jsontext.Value, result *
 	if err != nil {
 		return acprpc.FromRPCError(err)
 	}
-	if err := c.Decode(raw, result); err != nil {
-		return fmt.Errorf("acp: %s: decode result: %w", acp.MethodElicitationCreate, err)
-	}
-	return nil
+	return c.DecodeResult(acp.MethodElicitationCreate, raw, result)
 }
 
 func (c *agentConn) CompleteElicitation(ctx context.Context, notification *acp.CompleteElicitationNotification) error {

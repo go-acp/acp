@@ -717,6 +717,12 @@ type rawClient struct {
 
 func newRawClient(t *testing.T, options *Options) *rawClient {
 	t.Helper()
+	raw, _ := newRawClientAgent(t, options)
+	return raw
+}
+
+func newRawClientAgent(t *testing.T, options *Options) (*rawClient, *testAgent) {
+	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
 	agent := newTestAgent()
 	if options == nil {
@@ -734,7 +740,7 @@ func newRawClient(t *testing.T, options *Options) *rawClient {
 	})
 	scanner := bufio.NewScanner(clientTransport)
 	scanner.Buffer(nil, 1<<20)
-	return &rawClient{t: t, writer: clientTransport, scanner: scanner}
+	return &rawClient{t: t, writer: clientTransport, scanner: scanner}, agent
 }
 
 func (c *rawClient) roundTrip(line string) string {

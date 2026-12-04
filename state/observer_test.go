@@ -2,6 +2,8 @@ package state_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 	"time"
@@ -155,6 +157,86 @@ func TestStoreSeesAbandonedResume(t *testing.T) {
 		return s.Replay == state.ReplayComplete || s.Replay == state.ReplayTruncated
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func readMessage(t *testing.T, peer acp.Transport) (jsontext.Value, string) {
+	t.Helper()
+	message, err := peer.ReadMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		ID     jsontext.Value `json:"id"`
+		Method string         `json:"method"`
+	}
+	if err := json.Unmarshal(message, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	return envelope.ID, envelope.Method
+}
+
+func answer(t *testing.T, peer acp.Transport, method, result string) {
+	t.Helper()
+	id, got := readMessage(t, peer)
+	if got != method {
+		t.Fatalf("got %s, want %s", got, method)
+	}
+	if err := peer.WriteMessage(jsontext.Value(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":` + result + `}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoreEndsSessionOnInvalidCloseResult(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		method string
+		want   state.Lifecycle
+		call   func(context.Context, client.Conn) error
+	}{
+		{acp.MethodSessionClose, state.LifecycleClosed, func(ctx context.Context, conn client.Conn) error {
+			_, err := conn.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: "s"})
+			return err
+		}},
+		{acp.MethodSessionDelete, state.LifecycleDeleted, func(ctx context.Context, conn client.Conn) error {
+			_, err := conn.DeleteSession(ctx, &acp.DeleteSessionRequest{SessionID: "s"})
+			return err
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.method, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			clientTransport, agentTransport := transport.Pipe()
+			store := new(state.Store)
+			conn := client.New(clientTransport, nil, &client.Options{Observer: store})
+			t.Cleanup(func() {
+				_ = conn.Close()
+				_ = agentTransport.Close()
+			})
+			errs := make(chan error, 1)
+			go func() {
+				if _, err := conn.Initialize(ctx, &acp.InitializeRequest{Info: acp.Implementation{Name: "c", Version: "1"}}); err != nil {
+					errs <- err
+					return
+				}
+				if _, err := conn.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"}); err != nil {
+					errs <- err
+					return
+				}
+				errs <- test.call(ctx, conn)
+			}()
+			answer(t, agentTransport, acp.MethodInitialize, `{"protocolVersion":2,"info":{"name":"a","version":"1"},"capabilities":{"session":{"delete":{}}}}`)
+			answer(t, agentTransport, acp.MethodSessionNew, `{"sessionId":"s"}`)
+			answer(t, agentTransport, test.method, `7`)
+			if err := <-errs; !errors.Is(err, acp.ErrInvalidResponse) {
+				t.Fatalf("got %v, want ErrInvalidResponse", err)
+			}
+			if got := store.Session("s").Lifecycle; got != test.want {
+				t.Fatalf("lifecycle %v, want %v", got, test.want)
+			}
+		})
 	}
 }
 

@@ -152,7 +152,7 @@ func (c *clientConn) start(ctx context.Context, method string, params, result an
 		if err != nil {
 			return nil, acprpc.FromRPCError(err)
 		}
-		return &clientCall{Call: call, decode: func(raw jsontext.Value) error { return c.decodeResult(method, raw, result) }}, nil
+		return &clientCall{Call: call, decode: func(raw jsontext.Value) error { return c.DecodeResult(method, raw, result) }}, nil
 	}
 
 	params = shallowCopy(params)
@@ -162,7 +162,7 @@ func (c *clientConn) start(ctx context.Context, method string, params, result an
 	var decodeErr error
 	onResponse := func(raw jsontext.Value, err error) {
 		if err == nil {
-			err = c.decodeResult(method, raw, decoded)
+			err = c.DecodeResult(method, raw, decoded)
 			decodeErr = err
 		}
 		if err != nil {
@@ -208,13 +208,6 @@ func copyInto(destination, source any) {
 		return
 	}
 	reflect.ValueOf(destination).Elem().Set(reflect.ValueOf(source).Elem())
-}
-
-func (c *clientConn) decodeResult(method string, raw jsontext.Value, result any) error {
-	if err := c.Decode(raw, result); err != nil {
-		return fmt.Errorf("acp: %s: decode result: %w", method, err)
-	}
-	return nil
 }
 
 func (c *clientConn) notify(ctx context.Context, method string, params any) error {
@@ -368,14 +361,15 @@ func (c *clientConn) Prompt(ctx context.Context, request *acp.PromptRequest) (*a
 			return nil, fmt.Errorf("%w (idempotencyKey %q): %w", ErrPromptOutcomeUnknown, request.IdempotencyKey, ctx.Err())
 		}
 	}
-	if errors.Is(err, jsonrpc.ErrClosed) || errors.Is(err, jsonrpc.ErrInvalidResponse) {
-
+	if err == nil {
+		err = call.decode(raw)
+	} else {
+		err = acprpc.FromRPCError(err)
+	}
+	if errors.Is(err, acp.ErrClosed) || errors.Is(err, acp.ErrInvalidResponse) {
 		return nil, fmt.Errorf("%w (idempotencyKey %q): %w", ErrPromptOutcomeUnknown, request.IdempotencyKey, err)
 	}
 	if err != nil {
-		return nil, acprpc.FromRPCError(err)
-	}
-	if err := call.decode(raw); err != nil {
 		return nil, err
 	}
 	return response, nil

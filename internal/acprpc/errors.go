@@ -31,6 +31,9 @@ func FromRPCError(err error) error {
 	if !ok {
 		return err
 	}
+	if errors.Is(rpcError, jsonrpc.ErrInvalidResponse) {
+		return fmt.Errorf("%w: %s", acp.ErrInvalidResponse, rpcError.Message)
+	}
 	if rpcError.Code < math.MinInt32 || rpcError.Code > math.MaxInt32 {
 		return &acp.Error{
 			Code:    acp.ErrorCodeInternalError,

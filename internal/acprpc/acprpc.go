@@ -32,8 +32,12 @@ func (e *Endpoint) Call(ctx context.Context, method string, params, result any) 
 	if err != nil {
 		return FromRPCError(err)
 	}
+	return e.DecodeResult(method, raw, result)
+}
+
+func (e *Endpoint) DecodeResult(method string, raw jsontext.Value, result any) error {
 	if err := e.Decode(raw, result); err != nil {
-		return fmt.Errorf("acp: %s: decode result: %w", method, err)
+		return fmt.Errorf("%w: %s: decode result: %w", acp.ErrInvalidResponse, method, err)
 	}
 	return nil
 }

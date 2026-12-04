@@ -444,11 +444,11 @@ func (s *Store) ObserveCall(_ string, params any) {
 func (s *Store) ObserveResult(_ string, params, result any, err error) {
 	switch params := params.(type) {
 	case *acp.CloseSessionRequest:
-		if err == nil || errors.Is(err, acp.ErrorCodeResourceNotFound) {
+		if closeDone(err) {
 			s.closeSession(params.SessionID, false)
 		}
 	case *acp.DeleteSessionRequest:
-		if err == nil || errors.Is(err, acp.ErrorCodeResourceNotFound) {
+		if closeDone(err) {
 			s.closeSession(params.SessionID, true)
 		}
 	case *acp.NewSessionRequest:
@@ -478,6 +478,10 @@ func (s *Store) ObserveResult(_ string, params, result any, err error) {
 			s.Apply(params.SessionID, &acp.SessionInfoUpdate{Title: acp.PatchValue(response.Title)})
 		}
 	}
+}
+
+func closeDone(err error) bool {
+	return err == nil || errors.Is(err, acp.ErrorCodeResourceNotFound) || errors.Is(err, acp.ErrInvalidResponse)
 }
 
 func (s *Store) isOpen(sessionID acp.SessionID) bool {

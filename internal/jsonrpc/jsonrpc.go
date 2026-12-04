@@ -24,7 +24,7 @@ var (
 
 	ErrBlockingCall = errors.New("acp: a handler that runs in receive order must not wait for a response; start a goroutine")
 
-	ErrInvalidResponse = errors.New("jsonrpc: invalid response")
+	ErrInvalidResponse = errors.New("acp: the response is invalid")
 
 	ErrNoIncomingRequest = errors.New("jsonrpc: the context has no incoming request")
 

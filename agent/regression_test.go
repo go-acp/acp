@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -16,6 +18,53 @@ import (
 	"github.com/go-acp/acp/internal/jsonrpc"
 	"github.com/go-acp/acp/transport"
 )
+
+func TestAgentCallInvalidResponse(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		response string
+	}{
+		{"bad result", `{"jsonrpc":"2.0","id":%s,"result":{"outcome":7}}`},
+		{"result and error", `{"jsonrpc":"2.0","id":%s,"result":{},"error":{"code":1,"message":"m"}}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			raw, agent := newRawClientAgent(t, nil)
+			raw.roundTrip(initializeV2)
+			if got := raw.roundTrip(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/w"}}`); !strings.Contains(got, `"sessionId":"sess_1"`) {
+				t.Fatalf("session/new: %s", got)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := agent.conn.Session("sess_1").RequestPermission(testContext(t), &acp.RequestPermissionRequest{
+					Title:   "Run?",
+					Options: []acp.PermissionOption{{OptionID: "allow", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce}},
+				})
+				done <- err
+			}()
+			var request struct {
+				ID     jsontext.Value `json:"id"`
+				Method string         `json:"method"`
+			}
+			for request.Method != acp.MethodSessionRequestPermission {
+				if err := json.Unmarshal([]byte(raw.receive()), &request); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw.send(fmt.Sprintf(test.response, request.ID))
+			select {
+			case err := <-done:
+				if !errors.Is(err, acp.ErrInvalidResponse) {
+					t.Fatalf("got %v, want ErrInvalidResponse", err)
+				}
+			case <-time.After(testTimeout):
+				t.Fatal("RequestPermission did not return")
+			}
+		})
+	}
+}
 
 func TestResumeAfterCloseOnSameConnection(t *testing.T) {
 	t.Parallel()

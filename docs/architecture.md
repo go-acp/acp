@@ -50,6 +50,7 @@ Outgoing notifications and calls wait until their message is written. Replies do
 
 - The Client gets session updates in receive order, and permission requests in their own goroutines, so it can wait for the user.
 - Calls check initialization and the Agent's capabilities before they send.
+- A call returns `ErrInvalidResponse` when the response is malformed or its result does not decode. The request may have taken effect. For a prompt, the error also matches `ErrPromptOutcomeUnknown`. `state.Store` treats such a close or delete as done.
 - `state.Store` applies the session updates as the spec defines. It gives a UI the current messages, tool calls, plans, children and activity of each session, and tells it when something changes.
 - `PermissionQueue` and `ElicitationQueue` hold open requests for a UI, and drop the requests that the Agent withdraws.
 
