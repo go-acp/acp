@@ -67,7 +67,9 @@ func runHelper(mode string) int {
 	case "heartbeat":
 		return helperHeartbeat()
 	case "agent":
-		return helperAgent()
+		return helperAgent(helperSessions{})
+	case "crash-agent":
+		return helperAgent(crashingSessions{})
 	}
 	fmt.Fprintf(os.Stderr, "unknown helper mode %q\n", mode)
 	return 2

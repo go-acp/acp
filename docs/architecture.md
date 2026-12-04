@@ -43,6 +43,7 @@ Outgoing notifications and calls wait until their message is written. Replies do
 
 - `Close` stops the connection at once and does not wait for handlers, so a handler can call it.
 - `Wait` (Client) and `Serve` (Agent) return at the end of input, after the handlers finish and the queued messages are written.
+- `Wait` returns the read error and the close error of the transport. So with `Command`, a crash of the Agent makes `Wait` return the exit error.
 - A `Transport` carries whole messages. The stdio transports frame one message per line.
 - A message that is too large ends the connection on both sides, because the SDK cannot know what the message was. The SDK tries to send `-32600` with a null id, then closes the connection. Pending calls fail as for any lost connection, and `Wait` or `Serve` returns an error that matches `ErrMessageTooLarge`. A custom transport gets the same result when `ReadMessage` returns an error that matches `ErrMessageTooLarge`.
 - A line that is not JSON gets `-32700` with a null id, and the connection continues. Stray output on standard output is the usual cause.

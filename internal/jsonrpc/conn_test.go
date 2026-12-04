@@ -994,3 +994,33 @@ func TestObservedCallSeesWriteFailureWithoutWaiter(t *testing.T) {
 	}
 	observed.none(t)
 }
+
+type failingTransport struct {
+	readErr  error
+	closeErr error
+}
+
+func (f *failingTransport) Read([]byte) (int, error)     { return 0, f.readErr }
+func (*failingTransport) Write(data []byte) (int, error) { return len(data), nil }
+func (f *failingTransport) Close() error                 { return f.closeErr }
+
+func TestWaitReturnsReadAndCloseErrors(t *testing.T) {
+	t.Parallel()
+	readErr, closeErr := errors.New("read failed"), errors.New("close failed")
+	conn := New(NewStream(&failingTransport{readErr: readErr, closeErr: closeErr}), Options{})
+	conn.Start()
+	err := conn.Wait()
+	if !errors.Is(err, readErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("Wait: got %v, want both the read error and the close error", err)
+	}
+}
+
+func TestWaitReturnsCloseErrorAfterEndOfInput(t *testing.T) {
+	t.Parallel()
+	closeErr := errors.New("close failed")
+	conn := New(NewStream(&failingTransport{readErr: io.EOF, closeErr: closeErr}), Options{})
+	conn.Start()
+	if err := conn.Wait(); err != closeErr {
+		t.Fatalf("Wait: got %v, want %v", err, closeErr)
+	}
+}

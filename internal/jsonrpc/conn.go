@@ -143,6 +143,9 @@ func (c *Conn) Wait() error {
 	c.mutex.Lock()
 	readErr := c.readErr
 	c.mutex.Unlock()
+	if readErr != nil && closeErr != nil {
+		return errors.Join(readErr, closeErr)
+	}
 	if readErr != nil {
 		return readErr
 	}
