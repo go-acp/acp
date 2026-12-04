@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -98,6 +99,11 @@ func (t *stdioStream) Close() error {
 
 const DefaultShutdownGrace = 5 * time.Second
 
+const (
+	maxCommandWaitDelay = time.Second
+	commandExitMargin   = time.Second
+)
+
 type CommandOptions struct {
 	ShutdownGrace time.Duration
 
@@ -110,12 +116,21 @@ type Command struct {
 	stdout        io.ReadCloser
 	stream        *jsonrpc.Stream
 	shutdownGrace time.Duration
+	processGroup  bool
 
 	closeOnce sync.Once
 	closeErr  error
+	waitErr   error
 }
 
 func StartCommand(command *exec.Cmd, options *CommandOptions) (*Command, error) {
+	if options == nil {
+		options = &CommandOptions{}
+	}
+	grace := options.ShutdownGrace
+	if grace <= 0 {
+		grace = DefaultShutdownGrace
+	}
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -124,13 +139,20 @@ func StartCommand(command *exec.Cmd, options *CommandOptions) (*Command, error) 
 	if err != nil {
 		return nil, err
 	}
+	if command.WaitDelay == 0 {
+		command.WaitDelay = min(grace, maxCommandWaitDelay)
+	}
+	processGroup := prepareCommand(command)
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("acp: start agent: %w", err)
 	}
-	if options == nil {
-		options = &CommandOptions{}
+	transport := &Command{
+		command:       command,
+		stdin:         stdin,
+		stdout:        stdout,
+		shutdownGrace: grace,
+		processGroup:  processGroup,
 	}
-	transport := &Command{command: command, stdin: stdin, stdout: stdout, shutdownGrace: options.ShutdownGrace}
 	transport.stream = newStream(&commandStream{transport: transport}, &StreamOptions{MaxMessageSize: options.MaxMessageSize})
 	return transport, nil
 }
@@ -150,33 +172,45 @@ func (s *commandStream) Write(data []byte) (int, error) { return s.transport.std
 func (s *commandStream) Close() error                   { return s.transport.Close() }
 
 func (t *Command) Close() error {
-	t.closeOnce.Do(func() {
-		_ = t.stdin.Close()
-
-		exited := make(chan struct{})
-		go func() {
-			_ = t.command.Wait()
-			close(exited)
-		}()
-		grace := t.shutdownGrace
-		if grace <= 0 {
-			grace = DefaultShutdownGrace
-		}
-		timer := time.NewTimer(grace)
-		defer timer.Stop()
-		select {
-		case <-exited:
-		case <-timer.C:
-			if err := t.command.Process.Kill(); err != nil {
-				t.closeErr = fmt.Errorf("acp: kill agent: %w", err)
-			}
-			<-exited
-			if t.closeErr == nil {
-				t.closeErr = fmt.Errorf("acp: agent did not exit within %v and was killed", grace)
-			}
-		}
-	})
+	t.closeOnce.Do(t.close)
 	return t.closeErr
+}
+
+func (t *Command) close() {
+	_ = t.stdin.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- t.command.Wait() }()
+	grace := time.NewTimer(t.shutdownGrace)
+	defer grace.Stop()
+	select {
+	case err := <-exited:
+		t.finish(err)
+		return
+	case <-grace.C:
+	}
+	switch err := t.killTree(); {
+	case errors.Is(err, os.ErrProcessDone):
+	case err != nil:
+		t.closeErr = fmt.Errorf("acp: kill agent: %w", err)
+	default:
+		t.closeErr = fmt.Errorf("acp: agent did not exit within %v and was killed", t.shutdownGrace)
+	}
+	limit := time.NewTimer(t.command.WaitDelay + commandExitMargin)
+	defer limit.Stop()
+	select {
+	case err := <-exited:
+		t.finish(err)
+	case <-limit.C:
+		t.killGroup()
+	}
+}
+
+func (t *Command) finish(waitErr error) {
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		waitErr = nil
+	}
+	t.waitErr = waitErr
+	t.killGroup()
 }
 
 func (t *Command) Process() *os.Process {

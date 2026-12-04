@@ -45,6 +45,9 @@ Outgoing notifications and calls wait until their message is written. Replies do
 - `Wait` (Client) and `Serve` (Agent) return at the end of input, after the handlers finish and the queued messages are written.
 - A `Transport` carries whole messages. The stdio transports frame one message per line, and drop a message that is too large with `-32600`.
 - An Agent writes logs to standard error, never to standard output.
+- `StartCommand` starts the Agent in its own process group on Unix, if the caller did not set `SysProcAttr`.
+- `Command.Close` closes the standard input of the Agent and waits for the shutdown grace. Then it kills the Agent and its descendants: the process group on Unix, and the process tree with `taskkill` on Windows. On Unix, it also kills the descendants that stay after a normal exit.
+- `Command.Close` returns in a bounded time. A descendant that keeps standard error open does not block it, because `StartCommand` sets `WaitDelay` if the caller did not.
 
 ## Client
 
