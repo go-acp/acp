@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/go-acp/acp"
 	"github.com/go-acp/acp/internal/acprpc"
@@ -71,7 +72,7 @@ func waitQueued(ctx context.Context, wait func(context.Context) error) error {
 
 func (s *agentSession) RequestPermission(ctx context.Context, request *acp.RequestPermissionRequest) (*acp.RequestPermissionResponse, error) {
 	request.SessionID = s.id
-	if err := acprpc.CheckPermissionRequest(request); err != nil {
+	if err := acprpc.CheckPermissionRequest(request, filepath.IsAbs); err != nil {
 		return nil, err
 	}
 	response := new(acp.RequestPermissionResponse)

@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"fmt"
-	"path/filepath"
+	"strings"
 
 	"github.com/go-acp/acp"
 )
 
-func CheckPermissionRequest(request *acp.RequestPermissionRequest) error {
+func CheckPermissionRequest(request *acp.RequestPermissionRequest, isAbsolute func(string) bool) error {
 	if len(request.Options) == 0 {
 		return acp.InvalidParamsError("options must have at least one option")
 	}
@@ -20,10 +20,21 @@ func CheckPermissionRequest(request *acp.RequestPermissionRequest) error {
 		}
 		optionIDs[option.OptionID] = struct{}{}
 	}
-	if subject, ok := request.Subject.(*acp.CommandPermissionSubject); ok && subject != nil && !filepath.IsAbs(string(subject.Cwd)) {
+	if subject, ok := request.Subject.(*acp.CommandPermissionSubject); ok && subject != nil && !isAbsolute(string(subject.Cwd)) {
 		return acp.InvalidParamsError("command subject cwd must be an absolute path")
 	}
 	return nil
+}
+
+func IsAbsoluteOnAnyOS(path string) bool {
+	switch {
+	case strings.HasPrefix(path, "/"), strings.HasPrefix(path, `\\`):
+		return true
+	case len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/'):
+		letter := path[0] | 0x20
+		return letter >= 'a' && letter <= 'z'
+	}
+	return false
 }
 
 func CheckElicitationScope(request *acp.CreateElicitationRequest) error {

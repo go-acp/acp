@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -353,6 +354,31 @@ func TestClientPreservesCustomPermissionSubject(t *testing.T) {
 	}
 	if request.Options[0].Kind != "_com.example/deploy_now" {
 		t.Fatalf("custom kind lost: %q", request.Options[0].Kind)
+	}
+}
+
+func TestClientAcceptsCommandCwdOfAnyOS(t *testing.T) {
+	t.Parallel()
+	recorder := newRecorder()
+	recorder.permissions = func(context.Context, *acp.RequestPermissionRequest) (*acp.RequestPermissionResponse, error) {
+		return &acp.RequestPermissionResponse{Outcome: &acp.CancelledPermissionOutcome{}}, nil
+	}
+	_, raw := newRawFeatureAgent(t, recorder, nil)
+	tests := map[string]string{
+		`/home/u`:           `"outcome":"cancelled"`,
+		`C:\\work`:          `"outcome":"cancelled"`,
+		`d:/work`:           `"outcome":"cancelled"`,
+		`\\\\server\\share`: `"outcome":"cancelled"`,
+		`work/dir`:          `"code":-32602`,
+		`C:work`:            `"code":-32602`,
+	}
+	id := 0
+	for cwd, want := range tests {
+		id++
+		request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/request_permission","params":{"sessionId":"s","title":"Run?","subject":{"type":"command","command":"ls","cwd":"%s"},"options":[{"optionId":"a","name":"Allow","kind":"allow_once"}]}}`, id, cwd)
+		if got := raw.roundTrip(request); !strings.Contains(got, want) {
+			t.Errorf("cwd %s: got %s, want %s", cwd, got, want)
+		}
 	}
 }
 

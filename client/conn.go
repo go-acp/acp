@@ -532,7 +532,7 @@ func (d *clientDispatcher) Request(ctx context.Context, request *jsonrpc.Request
 			acprpc.InvalidParams(reply, err)
 			return
 		}
-		if err := acprpc.CheckPermissionRequest(params); err != nil {
+		if err := acprpc.CheckPermissionRequest(params, acprpc.IsAbsoluteOnAnyOS); err != nil {
 			_ = acprpc.ReplyWith(reply, nil, err)
 			return
 		}
