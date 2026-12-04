@@ -407,23 +407,29 @@ func (c *Conn) readLoop() {
 	for {
 		message, err := c.transport.ReadMessage()
 		if errors.Is(err, ErrMessageTooLarge) {
-			c.logger.Warn("jsonrpc: dropped a message over the size limit")
-			c.replyError(ID{}, CodeInvalidRequest, "Invalid request: message too large")
-			continue
+			c.logger.Warn("jsonrpc: closing the connection after a message over the size limit")
+			c.recordReadErr(err)
+			c.replyErrorWithin(ID{}, CodeInvalidRequest, "Invalid request: message too large", c.drainTimeout)
+			_ = c.shutdown()
+			return
 		}
 		if len(message) > 0 {
 			c.handleLine(message)
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
-				c.mutex.Lock()
-				if !c.closing {
-					c.readErr = fmt.Errorf("jsonrpc: read: %w", err)
-				}
-				c.mutex.Unlock()
+				c.recordReadErr(err)
 			}
 			return
 		}
+	}
+}
+
+func (c *Conn) recordReadErr(err error) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if !c.closing {
+		c.readErr = fmt.Errorf("jsonrpc: read: %w", err)
 	}
 }
 
@@ -562,9 +568,13 @@ func (c *Conn) failPending() {
 	c.mutex.Lock()
 	pending := c.pending
 	c.pending = map[ID]*Call{}
+	err := ErrClosed
+	if c.readErr != nil {
+		err = fmt.Errorf("%w: %w", ErrClosed, c.readErr)
+	}
 	c.mutex.Unlock()
 	for _, call := range pending {
-		call.complete(nil, ErrClosed)
+		call.complete(nil, err)
 	}
 }
 
@@ -599,6 +609,23 @@ func (c *Conn) replyError(id ID, code int64, message string) {
 		return
 	}
 	c.writer.enqueue(encoded, nil)
+}
+
+func (c *Conn) replyErrorWithin(id ID, code int64, message string, timeout time.Duration) {
+	encoded, err := encodeResponse(id, nil, &Error{Code: code, Message: message})
+	if err != nil {
+		return
+	}
+	written := make(chan struct{})
+	if !c.writer.enqueue(encoded, func(error) { close(written) }) {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-written:
+	case <-timer.C:
+	}
 }
 
 type noHandler struct{}

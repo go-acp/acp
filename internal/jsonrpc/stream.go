@@ -47,29 +47,21 @@ func (s *Stream) ReadMessage() (jsontext.Value, error) {
 
 	const maxLineEnding = 2
 	var line []byte
-	tooLong := false
 	for {
 		chunk, err := s.reader.ReadSlice('\n')
-		switch {
-		case tooLong:
-		case len(line)+len(chunk) > limit+maxLineEnding:
-			tooLong, line = true, nil
-		default:
-			line = append(line, chunk...)
+		if len(line)+len(chunk) > limit+maxLineEnding {
+			s.err = ErrMessageTooLarge
+			return nil, s.err
 		}
+		line = append(line, chunk...)
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		if !tooLong {
-			line = bytes.TrimSuffix(line, []byte("\n"))
-			line = bytes.TrimSuffix(line, []byte("\r"))
-			if len(line) > limit {
-				tooLong, line = true, nil
-			}
-		}
-		if tooLong {
-			s.err = err
-			return nil, ErrMessageTooLarge
+		line = bytes.TrimSuffix(line, []byte("\n"))
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) > limit {
+			s.err = ErrMessageTooLarge
+			return nil, s.err
 		}
 		if len(bytes.TrimSpace(line)) > 0 {
 			if err != nil {

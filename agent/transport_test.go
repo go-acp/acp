@@ -9,11 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/go-acp/acp"
 	"github.com/go-acp/acp/client"
-	"github.com/go-acp/acp/transport"
 )
 
 type channelTransport struct {
@@ -66,16 +64,11 @@ func (t *channelTransport) Close() error {
 	return nil
 }
 
-func TestMessageTransport(t *testing.T) {
+func TestMessageTransportTooLarge(t *testing.T) {
 	t.Parallel()
 	clientTransport, agentTransport := newChannelTransports()
-	var dropOnce sync.Once
 	agentTransport.readHook = func(message jsontext.Value) (jsontext.Value, error) {
-		dropped := false
 		if strings.Contains(string(message), `"session/new"`) {
-			dropOnce.Do(func() { dropped = true })
-		}
-		if dropped {
 			return nil, fmt.Errorf("frame of %d bytes: %w", len(message), acp.ErrMessageTooLarge)
 		}
 		return message, nil
@@ -89,60 +82,20 @@ func TestMessageTransport(t *testing.T) {
 	t.Cleanup(func() {
 		close(agent.unblock)
 		_ = clientConn.Close()
-		select {
-		case err := <-served:
-			if err != nil {
-				t.Errorf("Serve: %v", err)
-			}
-		case <-time.After(testTimeout):
-			t.Error("Serve did not return")
-		}
 	})
 	ctx := testContext(t)
 	if _, err := clientConn.Initialize(ctx, &acp.InitializeRequest{Info: acp.Implementation{Name: "c", Version: "1"}}); err != nil {
 		t.Fatal(err)
 	}
-
-	shortCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	defer cancel()
-	if _, err := clientConn.NewSession(shortCtx, &acp.NewSessionRequest{Cwd: "/w"}); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("dropped session/new: got %v, want a deadline", err)
-	}
-	created, err := clientConn.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"})
-	if err != nil {
-		t.Fatalf("the connection did not read on after a dropped message: %v", err)
-	}
-	response, err := clientConn.Prompt(ctx, textPrompt(created.SessionID, "hello"))
-	if err != nil || response.MessageID == "" {
-		t.Fatalf("prompt: %+v, %v", response, err)
-	}
-}
-
-func TestStreamMaxMessageSize(t *testing.T) {
-	t.Parallel()
-	clientTransport, agentTransport := newPipeTransports()
-	stream := transport.NewStream(agentTransport, &transport.StreamOptions{MaxMessageSize: 64})
-	agent := newTestAgent()
-	agent.conn = New(stream, &Options{Info: acp.Implementation{Name: "a", Version: "1"}})
-	served := make(chan error, 1)
-	go func() { served <- serveHandler(agent.conn, agent) }()
-	t.Cleanup(func() {
-		close(agent.unblock)
-		_ = clientTransport.Close()
-		if err := <-served; err != nil {
-			t.Errorf("Serve: %v", err)
-		}
+	err := within(t, func() error {
+		_, err := clientConn.NewSession(context.Background(), &acp.NewSessionRequest{Cwd: "/w"})
+		return err
 	})
-	long := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":2,"padding":"` + strings.Repeat("x", 64) + `"}}`
-	if _, err := io.WriteString(clientTransport, long+"\n"); err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, acp.ErrClosed) {
+		t.Fatalf("session/new: got %v, want ErrClosed", err)
 	}
-	reply := make([]byte, 4096)
-	n, err := clientTransport.Read(reply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := string(reply[:n]); !strings.Contains(got, `"code":-32600`) || !strings.HasSuffix(got, "\n") {
-		t.Fatalf("got %q, want a -32600 line", got)
+	err = within(t, func() error { return <-served })
+	if !errors.Is(err, acp.ErrMessageTooLarge) || !strings.Contains(err.Error(), "frame of") {
+		t.Fatalf("Serve: got %v, want the transport error", err)
 	}
 }

@@ -462,21 +462,167 @@ func TestInvalidMessages(t *testing.T) {
 	}
 }
 
-func TestOversizedMessage(t *testing.T) {
-	t.Parallel()
+func newLimitedPeer(t *testing.T, limit int) (*rawPeer, *Conn) {
+	t.Helper()
 	endA, endB := newPipes()
-	conn := New(newLimitedStream(endA, 64), Options{})
+	conn := New(newLimitedStream(endA, limit), Options{})
 	conn.Start()
 	t.Cleanup(func() { _ = conn.Close() })
 	t.Cleanup(func() { _ = endB.Close() })
-	peer := &rawPeer{t: t, end: endB, scanner: bufio.NewScanner(endB)}
-	peer.send(`{"jsonrpc":"2.0","id":1,"method":"` + strings.Repeat("x", 200) + `"}` + "\n")
-	if got := peer.receive(); !strings.Contains(got, `"code":-32600`) || !strings.Contains(got, `"id":null`) {
+	return &rawPeer{t: t, end: endB, scanner: bufio.NewScanner(endB)}, conn
+}
+
+func (p *rawPeer) sendOversized(line string) {
+	go func() { _, _ = io.WriteString(p.end, line) }()
+}
+
+func (p *rawPeer) expectEnd() {
+	p.t.Helper()
+	ended := make(chan string, 1)
+	go func() {
+		if p.scanner.Scan() {
+			ended <- p.scanner.Text()
+			return
+		}
+		close(ended)
+	}()
+	select {
+	case line, ok := <-ended:
+		if ok {
+			p.t.Fatalf("got %s, want the end of the connection", line)
+		}
+	case <-time.After(testTimeout):
+		p.t.Fatal("the connection did not end")
+	}
+}
+
+func waitConn(t *testing.T, conn *Conn) error {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() { result <- conn.Wait() }()
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(testTimeout):
+		t.Fatal("Wait did not return")
+		return nil
+	}
+}
+
+func TestOversizedMessageEndsConnection(t *testing.T) {
+	t.Parallel()
+	peer, conn := newLimitedPeer(t, 64)
+	peer.sendOversized(`{"jsonrpc":"2.0","id":1,"method":"` + strings.Repeat("x", 200) + `"}` + "\n")
+	if got := peer.receive(); got != `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request: message too large"}}` {
 		t.Fatalf("got %s", got)
 	}
-	peer.send(`{"jsonrpc":"2.0","id":2,"method":"small"}` + "\n")
-	if got := peer.receive(); !strings.Contains(got, `"id":2`) {
+	peer.expectEnd()
+	if err := waitConn(t, conn); !errors.Is(err, ErrMessageTooLarge) {
+		t.Fatalf("Wait: got %v, want ErrMessageTooLarge", err)
+	}
+}
+
+func TestOversizedResponseFailsPendingCall(t *testing.T) {
+	t.Parallel()
+	peer, conn := newLimitedPeer(t, 64)
+	call, err := conn.Request(context.Background(), "m", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := peer.receive(); !strings.Contains(got, `"id":1`) {
+		t.Fatalf("request: %s", got)
+	}
+	peer.sendOversized(`{"jsonrpc":"2.0","id":1,"result":{"p":"` + strings.Repeat("x", 200) + `"}}` + "\n")
+	if got := peer.receive(); !strings.Contains(got, `"id":null`) || !strings.Contains(got, `"code":-32600`) {
+		t.Fatalf("got %s, want -32600 with id null", got)
+	}
+	select {
+	case <-call.Done():
+	case <-time.After(testTimeout):
+		t.Fatal("the call is still pending")
+	}
+	if _, err := call.Await(context.Background()); !errors.Is(err, ErrClosed) || !errors.Is(err, ErrMessageTooLarge) {
+		t.Fatalf("got %v, want ErrClosed and ErrMessageTooLarge", err)
+	}
+	peer.expectEnd()
+}
+
+func TestOversizedLineWithoutEnd(t *testing.T) {
+	t.Parallel()
+	peer, conn := newLimitedPeer(t, 64)
+	peer.sendOversized(strings.Repeat("x", 1<<16))
+	if got := peer.receive(); !strings.Contains(got, `"code":-32600`) {
 		t.Fatalf("got %s", got)
+	}
+	if err := waitConn(t, conn); !errors.Is(err, ErrMessageTooLarge) {
+		t.Fatalf("Wait: got %v, want ErrMessageTooLarge", err)
+	}
+}
+
+type tooLargeTransport struct {
+	written chan jsontext.Value
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func (t *tooLargeTransport) ReadMessage() (jsontext.Value, error) {
+	return nil, fmt.Errorf("frame: %w", ErrMessageTooLarge)
+}
+
+func (t *tooLargeTransport) WriteMessage(message jsontext.Value) error {
+	t.written <- message
+	return nil
+}
+
+func (t *tooLargeTransport) Close() error {
+	t.once.Do(func() { close(t.closed) })
+	return nil
+}
+
+func TestTransportMessageTooLarge(t *testing.T) {
+	t.Parallel()
+	transport := &tooLargeTransport{written: make(chan jsontext.Value, 1), closed: make(chan struct{})}
+	conn := New(transport, Options{})
+	conn.Start()
+	err := waitConn(t, conn)
+	if !errors.Is(err, ErrMessageTooLarge) || !strings.Contains(err.Error(), "frame") {
+		t.Fatalf("Wait: got %v, want the transport error", err)
+	}
+	select {
+	case message := <-transport.written:
+		if !strings.Contains(string(message), `"code":-32600`) {
+			t.Fatalf("got %s, want -32600", message)
+		}
+	default:
+		t.Fatal("no -32600 diagnostic")
+	}
+	select {
+	case <-transport.closed:
+	default:
+		t.Fatal("the transport is open")
+	}
+}
+
+func TestStreamStopsAtLimit(t *testing.T) {
+	t.Parallel()
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
+	stream := newLimitedStream(&pipeEnd{Reader: reader, Writer: io.Discard, closers: []io.Closer{reader}}, 64)
+	go func() { _, _ = io.WriteString(writer, strings.Repeat("x", 1<<16)) }()
+	for range 2 {
+		result := make(chan error, 1)
+		go func() {
+			_, err := stream.ReadMessage()
+			result <- err
+		}()
+		select {
+		case err := <-result:
+			if !errors.Is(err, ErrMessageTooLarge) {
+				t.Fatalf("got %v, want ErrMessageTooLarge", err)
+			}
+		case <-time.After(testTimeout):
+			t.Fatal("the stream read past the limit")
+		}
 	}
 }
 
