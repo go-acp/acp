@@ -49,6 +49,7 @@ Outgoing notifications and calls wait until their message is written. Replies do
 - An Agent writes logs to standard error, never to standard output.
 - `StartCommand` starts the Agent in its own process group on Unix, if the caller did not set `SysProcAttr`. So the Agent does not get Ctrl-C from the terminal: the Client owns its shutdown.
 - `Command.Close` closes the standard input of the Agent and waits for the shutdown grace. Then it kills the Agent and its descendants: the process group on Unix, and the process tree with `taskkill` on Windows. On Unix, it also kills the descendants that stay after a normal exit.
+- `Command.Close` reports a crash. When the output of the Agent ends before `Close` starts and the Agent then fails, `Close` returns an error that wraps the `*exec.ExitError`. After a requested shutdown, `Close` ignores the exit status.
 - `Command.Close` returns in a bounded time. A descendant that keeps standard error open does not block it, because `StartCommand` sets `WaitDelay` if the caller did not.
 
 ## Client

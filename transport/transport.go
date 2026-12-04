@@ -121,6 +121,10 @@ type Command struct {
 	closeOnce sync.Once
 	closeErr  error
 	waitErr   error
+
+	stateMutex   sync.Mutex
+	closeStarted bool
+	outputEnded  bool
 }
 
 func StartCommand(command *exec.Cmd, options *CommandOptions) (*Command, error) {
@@ -167,9 +171,31 @@ func (t *Command) WriteMessage(message jsontext.Value) error {
 
 type commandStream struct{ transport *Command }
 
-func (s *commandStream) Read(data []byte) (int, error)  { return s.transport.stdout.Read(data) }
+func (s *commandStream) Read(data []byte) (int, error) {
+	n, err := s.transport.stdout.Read(data)
+	if err != nil {
+		s.transport.endOutput()
+	}
+	return n, err
+}
+
 func (s *commandStream) Write(data []byte) (int, error) { return s.transport.stdin.Write(data) }
 func (s *commandStream) Close() error                   { return s.transport.Close() }
+
+func (t *Command) endOutput() {
+	t.stateMutex.Lock()
+	defer t.stateMutex.Unlock()
+	if !t.closeStarted {
+		t.outputEnded = true
+	}
+}
+
+func (t *Command) startClose() bool {
+	t.stateMutex.Lock()
+	defer t.stateMutex.Unlock()
+	t.closeStarted = true
+	return t.outputEnded
+}
 
 func (t *Command) Close() error {
 	t.closeOnce.Do(t.close)
@@ -177,6 +203,7 @@ func (t *Command) Close() error {
 }
 
 func (t *Command) close() {
+	unrequested := t.startClose()
 	_ = t.stdin.Close()
 	exited := make(chan error, 1)
 	go func() { exited <- t.command.Wait() }()
@@ -185,6 +212,10 @@ func (t *Command) close() {
 	select {
 	case err := <-exited:
 		t.finish(err)
+		var exitErr *exec.ExitError
+		if unrequested && errors.As(t.waitErr, &exitErr) {
+			t.closeErr = fmt.Errorf("acp: agent exited: %w", t.waitErr)
+		}
 		return
 	case <-grace.C:
 	}

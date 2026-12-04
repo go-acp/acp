@@ -62,6 +62,8 @@ func runHelper(mode string) int {
 		return 3
 	case "quit":
 		return 0
+	case "crash":
+		return 3
 	case "heartbeat":
 		return helperHeartbeat()
 	case "agent":
@@ -269,6 +271,64 @@ func heartbeatSize(t *testing.T, heartbeat string) int64 {
 		t.Fatal(err)
 	}
 	return info.Size()
+}
+
+func readUntilEnd(t *testing.T, agent *transport.Command) {
+	t.Helper()
+	for {
+		if _, err := agent.ReadMessage(); err != nil {
+			return
+		}
+	}
+}
+
+func checkExitError(t *testing.T, err error, code int) {
+	t.Helper()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("got %v, want an *exec.ExitError", err)
+	}
+	if code >= 0 && exitErr.ExitCode() != code {
+		t.Fatalf("exit code: got %d, want %d", exitErr.ExitCode(), code)
+	}
+}
+
+func TestCommandCrashReturnsExitError(t *testing.T) {
+	t.Parallel()
+	agent := startHelper(t, helperCommand(t, "crash"), nil)
+	readUntilEnd(t, agent)
+	err := closeWithin(t, agent)
+	checkExitError(t, err, 3)
+	if again := agent.Close(); again != err {
+		t.Errorf("second Close: got %v, want %v", again, err)
+	}
+}
+
+func TestCommandKilledAgentReturnsExitError(t *testing.T) {
+	t.Parallel()
+	agent := startHelper(t, helperCommand(t, "hang"), nil)
+	if err := agent.Process().Kill(); err != nil {
+		t.Fatal(err)
+	}
+	readUntilEnd(t, agent)
+	checkExitError(t, closeWithin(t, agent), -1)
+}
+
+func TestCommandRequestedCloseIgnoresExitStatus(t *testing.T) {
+	t.Parallel()
+	agent := startHelper(t, helperCommand(t, "exit"), nil)
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		readUntilEnd(t, agent)
+	}()
+	if err := closeWithin(t, agent); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	<-read
+	if err := agent.Close(); err != nil {
+		t.Errorf("second Close: %v", err)
+	}
 }
 
 func TestCommandStartFails(t *testing.T) {
