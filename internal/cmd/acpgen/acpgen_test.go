@@ -9,6 +9,8 @@ import (
 
 const testVersion = "tag: v0.0.0-test\n"
 
+var thingType = map[string]string{"Thing.type": "ThingType"}
+
 type tables struct {
 	presence       []string
 	conflict       []string
@@ -168,6 +170,24 @@ func TestFailures(t *testing.T) {
 		{fixture: "stable-field-required", want: "field Thing.size changes in the unstable schema"},
 		{fixture: "stable-field-removed", want: "field Thing.size is not in the unstable schema"},
 		{fixture: "stable-rules", want: "struct Thing changes its rules in the unstable schema"},
+		{fixture: "stable-rules-dependency", want: "struct Thing changes its rules in the unstable schema"},
+		{fixture: "stable-rules-oneof", want: "struct Thing changes its rules in the unstable schema"},
+		{
+			fixture: "stable-rules-variant",
+			tables:  tables{discriminators: thingType},
+			want:    "struct Thing: variant \"text\" changes its rules in the unstable schema",
+		},
+		{
+			fixture: "stable-rules-variant-member",
+			tables:  tables{discriminators: thingType},
+			want:    "struct Thing: variant \"text\" changes its rules in the unstable schema",
+		},
+		{
+			fixture: "stable-rules-fallback",
+			tables:  tables{discriminators: thingType},
+			want:    "struct Thing: the fallback variant changes its rules in the unstable schema",
+		},
+		{fixture: "stable-union-fallback", want: "union Shape: the fallback variant changes its rules in the unstable schema"},
 		{fixture: "stable-alias-type", want: "type Size changes from int64 to string in the unstable schema"},
 		{fixture: "stable-enum-kind", want: "enum Color changes its kind in the unstable schema"},
 		{fixture: "stable-enum-value-removed", want: "enum Color: value \"blue\" is not in the unstable schema"},
@@ -186,6 +206,13 @@ func TestFailures(t *testing.T) {
 			_, err := generate(t, test.fixture, test.tables)
 			assertError(t, err, test.want)
 		})
+	}
+}
+
+func TestStableRulesIgnoreOrder(t *testing.T) {
+	_, err := generate(t, "stable-rules-reordered", tables{discriminators: thingType})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

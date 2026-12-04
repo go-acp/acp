@@ -1,0 +1,63 @@
+{
+  "$defs": {
+    "SessionUpdate": {
+      "type": "string"
+    },
+    "Shape": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "circle"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Circle"
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "const": "circle"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "Circle": {
+      "type": "object",
+      "properties": {
+        "radius": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "radius"
+      ]
+    }
+  },
+  "x-methods": {}
+}

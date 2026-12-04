@@ -1,0 +1,63 @@
+{
+  "$defs": {
+    "SessionUpdate": {
+      "type": "string"
+    },
+    "Thing": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "string"
+        },
+        "y": {
+          "type": "string"
+        },
+        "z": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/WithX"
+        },
+        {
+          "$ref": "#/$defs/WithZ"
+        }
+      ]
+    },
+    "WithX": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "x"
+      ]
+    },
+    "WithY": {
+      "type": "object",
+      "properties": {
+        "y": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "y"
+      ]
+    },
+    "WithZ": {
+      "type": "object",
+      "properties": {
+        "z": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "z"
+      ]
+    }
+  },
+  "x-methods": {}
+}

@@ -171,6 +171,9 @@ func markUnion(union, old *unionType) error {
 	if len(oldVariants) > 0 {
 		return fmt.Errorf("union %s: variant %q is not in the unstable schema", union.name, firstKey(oldVariants))
 	}
+	if !sameVariantRules(old.other, union.other) {
+		return fmt.Errorf("union %s: the fallback variant changes its rules in the unstable schema", union.name)
+	}
 	return nil
 }
 
@@ -202,10 +205,62 @@ func markStruct(structType, old *structType) error {
 	if len(oldFields) > 0 {
 		return fmt.Errorf("field %s.%s is not in the unstable schema", structType.name, firstKey(oldFields))
 	}
-	if strings.Join(old.forbidden, ",") != strings.Join(structType.forbidden, ",") ||
-		len(old.oneOf) != len(structType.oneOf) || len(old.dependencies) != len(structType.dependencies) ||
+	if namesKey(old.forbidden) != namesKey(structType.forbidden) ||
+		oneOfKey(old.oneOf) != oneOfKey(structType.oneOf) ||
+		dependenciesKey(old.dependencies) != dependenciesKey(structType.dependencies) ||
 		old.tagField != structType.tagField || (old.otherVariant == nil) != (structType.otherVariant == nil) {
 		return fmt.Errorf("struct %s changes its rules in the unstable schema", structType.name)
 	}
+	for _, tag := range slices.Sorted(maps.Keys(old.tagVariants)) {
+		if !sameVariantRules(old.tagVariants[tag], structType.tagVariants[tag]) {
+			return fmt.Errorf("struct %s: variant %q changes its rules in the unstable schema", structType.name, tag)
+		}
+	}
+	if !sameVariantRules(old.otherVariant, structType.otherVariant) {
+		return fmt.Errorf("struct %s: the fallback variant changes its rules in the unstable schema", structType.name)
+	}
 	return nil
+}
+
+func sameVariantRules(old, rules *variantRules) bool {
+	if old == nil || rules == nil {
+		return old == rules
+	}
+	if namesKey(old.required) != namesKey(rules.required) || oneOfKey(old.oneOf) != oneOfKey(rules.oneOf) {
+		return false
+	}
+	members := map[string]string{}
+	for _, member := range rules.members {
+		members[member.name] = member.ref.expr
+	}
+	for _, member := range old.members {
+		if expr, ok := members[member.name]; !ok || expr != member.ref.expr {
+			return false
+		}
+	}
+	return true
+}
+
+func namesKey(names []string) string {
+	return strings.Join(slices.Sorted(slices.Values(names)), ",")
+}
+
+func oneOfKey(groups []oneOfGroup) string {
+	var keys []string
+	for _, group := range groups {
+		var alternatives []string
+		for _, rule := range group {
+			alternatives = append(alternatives, rule.defName+"("+namesKey(rule.required)+";"+namesKey(rule.forbidden)+")")
+		}
+		keys = append(keys, "["+namesKey(alternatives)+"]")
+	}
+	return namesKey(keys)
+}
+
+func dependenciesKey(dependencies []dependency) string {
+	var keys []string
+	for _, rule := range dependencies {
+		keys = append(keys, rule.member+"->"+namesKey(rule.requires))
+	}
+	return namesKey(keys)
 }
