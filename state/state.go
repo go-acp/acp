@@ -201,9 +201,8 @@ func (s *Store) applyNewSession(response *acp.NewSessionResponse) {
 
 func (s *Store) applyResumeSession(sessionID acp.SessionID, request any, response *acp.ResumeSessionResponse) {
 	s.mutex.Lock()
+	defer s.mutex.Unlock()
 	if s.latestResume[sessionID] != request {
-
-		s.mutex.Unlock()
 		return
 	}
 	session := s.sessionLocked(sessionID)
@@ -211,8 +210,7 @@ func (s *Store) applyResumeSession(sessionID acp.SessionID, request any, respons
 		session.Replay = endReplay(session.Replay, true)
 	}
 	s.endResumeLocked(sessionID, true)
-	s.mutex.Unlock()
-	s.applySetup(sessionID, response.ConfigOptions, response.AvailableCommands)
+	s.applySetupLocked(sessionID, response.ConfigOptions, response.AvailableCommands)
 }
 
 func (s *Store) applySetConfigOption(sessionID acp.SessionID, response *acp.SetSessionConfigOptionResponse) {
@@ -225,6 +223,10 @@ func (s *Store) applySetConfigOption(sessionID acp.SessionID, response *acp.SetS
 func (s *Store) applySetup(sessionID acp.SessionID, options []acp.SessionConfigOption, commands []acp.AvailableCommand) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	s.applySetupLocked(sessionID, options, commands)
+}
+
+func (s *Store) applySetupLocked(sessionID acp.SessionID, options []acp.SessionConfigOption, commands []acp.AvailableCommand) {
 	session := s.sessionLocked(sessionID)
 
 	session.ConfigOptions = slices.Clone(options)

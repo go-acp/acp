@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -617,6 +619,75 @@ func TestLateOutcomeAfterRetryEnded(t *testing.T) {
 	}
 	if len(current.ConfigOptions) != 1 {
 		t.Fatal("the late success of the replaced resume replaced the config options")
+	}
+}
+
+func braveOptions(value bool) []acp.SessionConfigOption {
+	return []acp.SessionConfigOption{acp.BooleanConfigOption("brave", "Brave", value)}
+}
+
+func isBrave(session *Session) bool {
+	if session == nil || len(session.ConfigOptions) == 0 {
+		return false
+	}
+	value, _ := session.ConfigOptions[0].BooleanValue()
+	return value
+}
+
+func TestResumeResultIsOneStep(t *testing.T) {
+	t.Parallel()
+	for range 200 {
+		var store Store
+		store.ObserveResult(acp.MethodSessionNew, &acp.NewSessionRequest{Cwd: "/w"}, &acp.NewSessionResponse{SessionID: sessionID, ConfigOptions: braveOptions(false)}, nil)
+		request := &acp.ResumeSessionRequest{SessionID: sessionID, ReplayFrom: &acp.ReplayFromStart{}}
+		store.ObserveCall(acp.MethodSessionResume, request)
+		store.Apply(sessionID, &acp.ReplayComplete{})
+		stop := make(chan struct{})
+		var torn atomic.Bool
+		var pollers sync.WaitGroup
+		for range 4 {
+			pollers.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if session := store.Session(sessionID); session.Replay == ReplayComplete && !isBrave(session) {
+						torn.Store(true)
+					}
+				}
+			})
+		}
+		store.ObserveResult(acp.MethodSessionResume, request, &acp.ResumeSessionResponse{ConfigOptions: braveOptions(true)}, nil)
+		close(stop)
+		pollers.Wait()
+		if torn.Load() {
+			t.Fatal("a snapshot showed the replay complete with the old config options")
+		}
+	}
+}
+
+func TestConcurrentResumesKeepTheLatest(t *testing.T) {
+	t.Parallel()
+	for range 100 {
+		var store Store
+		first := &acp.ResumeSessionRequest{SessionID: sessionID, ReplayFrom: &acp.ReplayFromStart{}}
+		second := &acp.ResumeSessionRequest{SessionID: sessionID, ReplayFrom: &acp.ReplayFromStart{}}
+		store.ObserveCall(acp.MethodSessionResume, first)
+		store.ObserveCall(acp.MethodSessionResume, second)
+		var group sync.WaitGroup
+		group.Go(func() {
+			store.ObserveResult(acp.MethodSessionResume, first, &acp.ResumeSessionResponse{ConfigOptions: braveOptions(false)}, nil)
+		})
+		group.Go(func() {
+			store.ObserveResult(acp.MethodSessionResume, second, &acp.ResumeSessionResponse{ConfigOptions: braveOptions(true)}, nil)
+		})
+		group.Wait()
+		session := store.Session(sessionID)
+		if !isBrave(session) || session.Replay != ReplayComplete || session.Lifecycle != LifecycleOpen {
+			t.Fatalf("brave %v, replay %v, lifecycle %v: want the second resume applied", isBrave(session), session.Replay, session.Lifecycle)
+		}
 	}
 }
 

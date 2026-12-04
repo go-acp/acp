@@ -5,6 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,6 +159,70 @@ func TestStoreSeesAbandonedResume(t *testing.T) {
 		return s.Replay == state.ReplayComplete || s.Replay == state.ReplayTruncated
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStoreConcurrentResumeClosePrompt(t *testing.T) {
+	t.Parallel()
+	client, store := newStoreHarness(t, &replayAgent{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := client.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := session.SessionID
+	resume := func() error {
+		_, err := client.ResumeSession(ctx, &acp.ResumeSessionRequest{SessionID: sessionID, Cwd: "/w", ReplayFrom: &acp.ReplayFromStart{}})
+		return err
+	}
+	stop := make(chan struct{})
+	var torn atomic.Bool
+	var poller sync.WaitGroup
+	poller.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if current := store.Session(sessionID); current.Replay == state.ReplayComplete {
+				if value, _ := current.ConfigOptions[0].BooleanValue(); !value {
+					torn.Store(true)
+				}
+			}
+		}
+	})
+	var group sync.WaitGroup
+	for range 3 {
+		group.Go(func() {
+			for range 10 {
+				_ = resume()
+			}
+		})
+		group.Go(func() {
+			for range 10 {
+				_, _ = client.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: sessionID})
+			}
+		})
+		group.Go(func() {
+			for range 10 {
+				_, _ = client.Prompt(ctx, &acp.PromptRequest{SessionID: sessionID, Prompt: []acp.ContentBlock{acp.Text("hi")}})
+			}
+		})
+	}
+	group.Wait()
+	close(stop)
+	poller.Wait()
+	if torn.Load() {
+		t.Fatal("a snapshot showed the replay complete with the old config options")
+	}
+	if err := resume(); err != nil {
+		t.Fatal(err)
+	}
+	current := store.Session(sessionID)
+	if value, _ := current.ConfigOptions[0].BooleanValue(); current.Replay != state.ReplayComplete || current.Lifecycle != state.LifecycleOpen || !value {
+		t.Fatalf("after the last resume: replay %v, lifecycle %v, brave %v", current.Replay, current.Lifecycle, value)
 	}
 }
 
