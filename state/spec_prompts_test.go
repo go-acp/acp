@@ -147,3 +147,27 @@ func TestCustomStateIsBusy(t *testing.T) {
 		t.Fatalf("idle, custom, idle, idle: completions %d, last stop reason %q; want 1, cancelled", session.Completions, session.LastStopReason)
 	}
 }
+
+func TestIdleSnapshotStopReason(t *testing.T) {
+	t.Parallel()
+	var store Store
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn})
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn})
+	session := store.Session(sessionID)
+	if session.LastStopReason != acp.StopReasonEndTurn || session.Completions != 0 {
+		t.Fatalf("idle snapshots: last stop reason %q, completions %d; want end_turn, 0", session.LastStopReason, session.Completions)
+	}
+	store.Apply(sessionID, &acp.IdleStateUpdate{Background: []acp.BackgroundWork{}})
+	if session := store.Session(sessionID); session.LastStopReason != acp.StopReasonEndTurn || session.Completions != 0 {
+		t.Fatalf("repeated idle without a reason: last stop reason %q, completions %d; want end_turn, 0", session.LastStopReason, session.Completions)
+	}
+	store.Apply(sessionID, &acp.RunningStateUpdate{})
+	store.Apply(sessionID, &acp.IdleStateUpdate{})
+	if session := store.Session(sessionID); session.LastStopReason != "" || session.Completions != 1 {
+		t.Fatalf("transition to idle without a reason: last stop reason %q, completions %d; want empty, 1", session.LastStopReason, session.Completions)
+	}
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonMaxTokens})
+	if session := store.Session(sessionID); session.LastStopReason != acp.StopReasonMaxTokens || session.Completions != 1 {
+		t.Fatalf("idle snapshot after an outcome without a reason: last stop reason %q, completions %d; want max_tokens, 1", session.LastStopReason, session.Completions)
+	}
+}

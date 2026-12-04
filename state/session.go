@@ -736,9 +736,11 @@ func (s *Session) applyState(update acp.StateUpdate) {
 	switch update := update.(type) {
 	case *acp.IdleStateUpdate:
 		background = update.Background
-
-		if wasActive {
+		switch {
+		case wasActive:
 			s.Completions++
+			s.LastStopReason = update.StopReason
+		case s.LastStopReason == "":
 			s.LastStopReason = update.StopReason
 		}
 	case *acp.RunningStateUpdate:

@@ -157,6 +157,11 @@ func TestRestoreStateResumesInNewProcess(t *testing.T) {
 				}
 			}
 
+			if session := clientStore.Session("s1"); session.LastStopReason != acp.StopReasonEndTurn || session.Completions != 0 || !session.BackgroundReported {
+				t.Fatalf("client store: last stop reason %q, completions %d, background reported %v; want end_turn, 0, true",
+					session.LastStopReason, session.Completions, session.BackgroundReported)
+			}
+
 			before := len(resumed)
 			if _, err := clientConn.Prompt(ctx, textPrompt("s1", "again")); err != nil {
 				t.Fatal(err)
