@@ -96,6 +96,17 @@ func TestPresenceFields(t *testing.T) {
 	assertError(t, err, "schema.unstable.json: presence field ListRequest.limit is not an optional string; update presenceFields")
 }
 
+func TestPresencePatchField(t *testing.T) {
+	got, err := generate(t, "presence-patch", tables{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, got.types, "Text Patch[string] `json:\"text,omitzero\"`")
+
+	_, err = generate(t, "presence-patch", tables{presence: []string{"Note.text"}})
+	assertError(t, err, "schema.unstable.json: presence field Note.text is a patch field, and Patch[T] already tells absent, null and \"\" apart; update presenceFields")
+}
+
 func TestConflictFields(t *testing.T) {
 	discriminators := map[string]string{"Option.type": "OptionType"}
 

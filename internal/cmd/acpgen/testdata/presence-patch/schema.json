@@ -1,0 +1,58 @@
+{
+  "$defs": {
+    "Color": {
+      "description": "A paint color.",
+      "oneOf": [
+        { "type": "string", "const": "red", "description": "Bright red." },
+        { "type": "string", "const": "blue" }
+      ]
+    },
+    "SessionUpdate": {
+      "description": "An update.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": { "kind": { "type": "string", "const": "note" } },
+          "required": ["kind"],
+          "x-state": {
+            "session": [{ "action": "upsert", "target": "note", "id": "noteId" }]
+          },
+          "allOf": [{ "$ref": "#/$defs/Note" }]
+        }
+      ]
+    },
+    "Note": {
+      "description": "A note that later updates patch.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string" },
+        "text": {
+          "description": "The note text. The empty string is a valid text.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["noteId"]
+    },
+    "PaintRequest": {
+      "type": "object",
+      "properties": {
+        "color": { "$ref": "#/$defs/Color" },
+        "update": { "$ref": "#/$defs/SessionUpdate" },
+        "layers": { "type": ["integer", "null"], "format": "uint32" }
+      },
+      "required": ["color", "update"]
+    },
+    "PaintResponse": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "x-methods": {
+    "agent": {
+      "paint": {
+        "request": "#/$defs/PaintRequest",
+        "result": "#/$defs/PaintResponse"
+      }
+    }
+  }
+}

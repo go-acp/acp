@@ -229,13 +229,14 @@ type model struct {
 	unions  []*unionType
 	methods []*method
 
-	structByName map[string]*structType
-	unionByName  map[string]*unionType
-	enumByName   map[string]*enumType
-	patchDefs    map[string]bool
-	usedConflict map[string]bool
-	usedPresence map[string]bool
-	usedVariant  map[string]bool
+	structByName  map[string]*structType
+	unionByName   map[string]*unionType
+	enumByName    map[string]*enumType
+	patchDefs     map[string]bool
+	usedConflict  map[string]bool
+	usedPresence  map[string]bool
+	patchPresence map[string]bool
+	usedVariant   map[string]bool
 
 	alternatives      []*alternativeRule
 	alternativeByName map[string]*alternativeRule
@@ -247,14 +248,15 @@ func buildModel(schema *node, checkUsage bool) (*model, error) {
 		return nil, fmt.Errorf("schema has no $defs")
 	}
 	m := &model{
-		schema:       schema,
-		defs:         defs,
-		structByName: map[string]*structType{},
-		unionByName:  map[string]*unionType{},
-		enumByName:   map[string]*enumType{},
-		usedConflict: map[string]bool{},
-		usedPresence: map[string]bool{},
-		usedVariant:  map[string]bool{},
+		schema:        schema,
+		defs:          defs,
+		structByName:  map[string]*structType{},
+		unionByName:   map[string]*unionType{},
+		enumByName:    map[string]*enumType{},
+		usedConflict:  map[string]bool{},
+		usedPresence:  map[string]bool{},
+		patchPresence: map[string]bool{},
+		usedVariant:   map[string]bool{},
 
 		alternativeByName: map[string]*alternativeRule{},
 	}
@@ -295,6 +297,9 @@ func (m *model) checkUsage() error {
 		}
 	}
 	for name := range presenceFields {
+		if m.patchPresence[name] {
+			return fmt.Errorf("presence field %s is a patch field, and Patch[T] already tells absent, null and \"\" apart; update presenceFields", name)
+		}
 		if !m.usedPresence[name] {
 			return fmt.Errorf("presence field %s is not an optional string; update presenceFields", name)
 		}
@@ -882,7 +887,7 @@ func (m *model) newField(defName, name string, schema *node, required, patch boo
 		newField.goName = "Meta"
 	}
 	presence := presenceFields[defName+"."+name]
-	if emptyIsMeaningful.MatchString(newField.doc) && !presence && !required {
+	if emptyIsMeaningful.MatchString(newField.doc) && !presence && !required && !patch {
 		return nil, fmt.Errorf("the description gives the empty string a meaning; add %s.%s to presenceFields", defName, name)
 	}
 	isString := ref.kind == kindString || ref.kind == kindEnum && m.isStringAlias(ref.expr)
@@ -890,6 +895,9 @@ func (m *model) newField(defName, name string, schema *node, required, patch boo
 	case required:
 		newField.goType = ref.expr
 	case patch:
+		if presence {
+			m.patchPresence[defName+"."+name] = true
+		}
 		newField.patch = true
 		newField.goType = "Patch[" + ref.expr + "]"
 	case presence && isString:
