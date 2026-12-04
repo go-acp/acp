@@ -213,14 +213,74 @@ func TestSetBackgroundKeepsStopReason(t *testing.T) {
 	}
 }
 
-func TestRestoreStateNeedsState(t *testing.T) {
+func TestRestoreStateNilDoesNothing(t *testing.T) {
 	t.Parallel()
 	agent := &restoringAgent{}
-	conn, _, _ := newAgentHarness(t, agent, func(conn Conn) { agent.conn = conn }, nil, nil)
-	if err := conn.Session("s1").RestoreState(nil); err == nil {
-		t.Fatal("RestoreState(nil) did not fail")
-	}
-	if err := conn.Session("s1").RestoreState(&acp.UnknownStateUpdate{Background: []acp.BackgroundWork{}}); err != nil {
+	_, clientConn, recorder := newAgentHarness(t, agent, func(conn Conn) { agent.conn = conn }, nil, nil)
+	ctx := testContext(t)
+	if _, err := clientConn.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"}); err != nil {
 		t.Fatal(err)
+	}
+	session := agent.conn.Session("s1")
+	if err := session.RestoreState(&acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn, Background: []acp.BackgroundWork{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RestoreState(nil); err != nil {
+		t.Fatalf("RestoreState(nil): %v, want nil", err)
+	}
+	if err := session.SyncState(ctx); err != nil {
+		t.Fatal(err)
+	}
+	updates := recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return countIdle(updates) == 1 })
+	idle := updates[len(updates)-1].(*acp.IdleStateUpdate)
+	if idle.StopReason != acp.StopReasonEndTurn || idle.Background == nil {
+		t.Fatalf("idle after RestoreState(nil) %+v, want the earlier restored state", idle)
+	}
+}
+
+func TestRestoreStateFailsWhileActive(t *testing.T) {
+	t.Parallel()
+	agent := &restoringAgent{}
+	_, clientConn, _ := newAgentHarness(t, agent, func(conn Conn) { agent.conn = conn }, nil, nil)
+	ctx := testContext(t)
+	if _, err := clientConn.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"}); err != nil {
+		t.Fatal(err)
+	}
+	session := agent.conn.Session("s1")
+	for _, active := range []acp.StateUpdate{&acp.RunningStateUpdate{}, &acp.RequiresActionStateUpdate{}} {
+		if err := session.Update(ctx, active); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.RestoreState(&acp.IdleStateUpdate{}); err == nil {
+			t.Fatalf("RestoreState after %T did not fail", active)
+		}
+	}
+	if err := session.Update(ctx, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RestoreState(&acp.IdleStateUpdate{}); err != nil {
+		t.Fatalf("RestoreState after idle: %v", err)
+	}
+}
+
+func TestSyncStateSendsRestoredRunning(t *testing.T) {
+	t.Parallel()
+	agent := &restoringAgent{}
+	_, clientConn, recorder := newAgentHarness(t, agent, func(conn Conn) { agent.conn = conn }, nil, nil)
+	ctx := testContext(t)
+	if _, err := clientConn.NewSession(ctx, &acp.NewSessionRequest{Cwd: "/w"}); err != nil {
+		t.Fatal(err)
+	}
+	session := agent.conn.Session("s1")
+	if err := session.RestoreState(&acp.RunningStateUpdate{Background: []acp.BackgroundWork{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SyncState(ctx); err != nil {
+		t.Fatal(err)
+	}
+	updates := recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return len(stateUpdates(updates)) == 1 })
+	running, ok := updates[stateUpdates(updates)[0]].(*acp.RunningStateUpdate)
+	if !ok || running.Background == nil {
+		t.Fatalf("SyncState sent %s, want running with the restored background list", describe(updates))
 	}
 }

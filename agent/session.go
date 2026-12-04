@@ -241,13 +241,17 @@ func (s *agentSession) currentStateLocked() acp.SessionUpdate {
 
 func (s *agentSession) RestoreState(update acp.StateUpdate) error {
 	if update == nil {
-		return errors.New("acp: RestoreState needs a state")
+		return nil
 	}
 	runtime := s.runtime
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
 	if runtime.turnCancel != nil {
 		return errors.New("acp: RestoreState while a turn runs in this session")
+	}
+	switch runtime.reported {
+	case foregroundRunning, foregroundRequiresAction, foregroundOther:
+		return errors.New("acp: RestoreState while the session is active")
 	}
 	runtime.lastStopReason, runtime.lastError = "", nil
 	switch state := update.(type) {
