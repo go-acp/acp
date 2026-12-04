@@ -71,3 +71,56 @@ func TestStoreObservesDisconnect(t *testing.T) {
 		t.Errorf("a session seen only through updates: %v and %v, want closed and unconfirmed", other.Lifecycle, other.Activity())
 	}
 }
+
+func TestDisconnectKeepsLastKnownState(t *testing.T) {
+	t.Parallel()
+	var store Store
+	store.ObserveResult(acp.MethodSessionNew, &acp.NewSessionRequest{Cwd: "/w"}, &acp.NewSessionResponse{SessionID: sessionID}, nil)
+	store.Apply(sessionID, &acp.RunningStateUpdate{})
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn})
+	store.Apply(sessionID, &acp.ToolCallUpdate{ToolCallID: "call_1", Status: acp.PatchValue(acp.ToolCallStatusInProgress)})
+	store.Apply(sessionID, &acp.SubagentUpdate{SessionID: "child", State: acp.PatchValue[acp.StateUpdate](&acp.RunningStateUpdate{})})
+	background := []acp.BackgroundWork{&acp.BackgroundToolCall{ToolCallID: "call_1"}}
+	store.Apply(sessionID, &acp.RequiresActionStateUpdate{Background: background})
+	before := store.Session(sessionID)
+
+	store.ObserveDisconnect(errors.New("the agent crashed"))
+
+	session := store.Session(sessionID)
+	if session.State != nil || session.Activity() != ActivityUnconfirmed || session.IsActive() {
+		t.Errorf("state: got %T (activity %v, active %v), want none, unconfirmed, not active", session.State, session.Activity(), session.IsActive())
+	}
+	if _, ok := session.LastKnownState.(*acp.RequiresActionStateUpdate); !ok {
+		t.Errorf("last known state: got %T, want requires_action", session.LastKnownState)
+	}
+	if len(session.LastKnownBackground) != 1 {
+		t.Errorf("last known background: got %v, want call_1", session.LastKnownBackground)
+	}
+	if session.Completions != before.Completions || !slices.Equal(session.Timeline, before.Timeline) {
+		t.Errorf("history: completions %d and timeline %v, want %d and %v", session.Completions, session.Timeline, before.Completions, before.Timeline)
+	}
+	child := store.Session("child")
+	if _, ok := child.LastKnownState.(*acp.RunningStateUpdate); !ok || child.State != nil {
+		t.Errorf("child: state %T and last known %T, want none and running", child.State, child.LastKnownState)
+	}
+	if entry := session.Children["child"]; entry.State != nil || entry.LastKnownState == nil {
+		t.Errorf("child entry: state %T and last known %T, want none and running", entry.State, entry.LastKnownState)
+	}
+
+	store.ObserveDisconnect(nil)
+	if _, ok := store.Session(sessionID).LastKnownState.(*acp.RequiresActionStateUpdate); !ok {
+		t.Error("a second disconnect dropped the last known state")
+	}
+
+	resume := &acp.ResumeSessionRequest{SessionID: sessionID, Cwd: "/w"}
+	store.ObserveCall(acp.MethodSessionResume, resume)
+	store.Apply(sessionID, &acp.IdleStateUpdate{StopReason: acp.StopReasonEndTurn, Background: []acp.BackgroundWork{}})
+	store.ObserveResult(acp.MethodSessionResume, resume, &acp.ResumeSessionResponse{}, nil)
+	session = store.Session(sessionID)
+	if session.Completions != before.Completions {
+		t.Errorf("resume snapshot: completions %d, want %d", session.Completions, before.Completions)
+	}
+	if session.LastKnownState != nil || session.LastKnownBackground != nil {
+		t.Errorf("resume snapshot: last known %T and %v, want none", session.LastKnownState, session.LastKnownBackground)
+	}
+}

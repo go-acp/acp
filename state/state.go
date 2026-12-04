@@ -112,6 +112,8 @@ func (s *Store) syncChildLocked(session *Session) {
 		if child := parent.Children[session.ID]; child != nil {
 			child.State = session.State
 			child.StateUnconfirmed = session.StateUnconfirmed
+			child.LastKnownState = session.LastKnownState
+			child.LastKnownBackground = session.LastKnownBackground
 		}
 	}
 }

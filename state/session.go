@@ -207,7 +207,11 @@ type Child struct {
 
 	State            acp.StateUpdate
 	StateUnconfirmed bool
-	Meta             acp.Meta
+
+	LastKnownState      acp.StateUpdate
+	LastKnownBackground []acp.BackgroundWork
+
+	Meta acp.Meta
 }
 
 func (c *Child) Activity() Activity {
@@ -248,6 +252,9 @@ type Session struct {
 
 	Background         []acp.BackgroundWork
 	BackgroundReported bool
+
+	LastKnownState      acp.StateUpdate
+	LastKnownBackground []acp.BackgroundWork
 
 	ConfigOptions     []acp.SessionConfigOption
 	AvailableCommands []acp.AvailableCommand
@@ -663,6 +670,9 @@ func (s *Session) applySubagent(update *acp.SubagentUpdate) {
 }
 
 func (s *Session) discardState() {
+	if s.State != nil {
+		s.LastKnownState, s.LastKnownBackground = s.State, slices.Clone(s.Background)
+	}
 	s.State = nil
 	s.Background = nil
 	s.BackgroundReported = false
@@ -732,6 +742,7 @@ func (s *Session) applyState(update acp.StateUpdate) {
 	wasActive := s.IsActive()
 	s.State = update
 	s.StateUnconfirmed = false
+	s.LastKnownState, s.LastKnownBackground = nil, nil
 	var background []acp.BackgroundWork
 	switch update := update.(type) {
 	case *acp.IdleStateUpdate:
@@ -893,6 +904,7 @@ func (s *Session) clone() *Session {
 	copied.Unknown = slices.Clone(s.Unknown)
 	copied.Notices = slices.Clone(s.Notices)
 	copied.Background = slices.Clone(s.Background)
+	copied.LastKnownBackground = slices.Clone(s.LastKnownBackground)
 	copied.ConfigOptions = slices.Clone(s.ConfigOptions)
 	copied.AvailableCommands = slices.Clone(s.AvailableCommands)
 	copied.InfoMeta = maps.Clone(s.InfoMeta)
