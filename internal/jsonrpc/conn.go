@@ -178,6 +178,8 @@ type Call struct {
 	writeDone chan struct{}
 	writeErr  error
 
+	cancelSent atomic.Bool
+
 	onResponse func(result jsontext.Value, err error)
 }
 
@@ -287,6 +289,9 @@ func (call *Call) Cancel() {
 	case <-call.done:
 		return
 	default:
+	}
+	if call.cancelSent.Swap(true) {
+		return
 	}
 	message, err := encodeCancel(call.id)
 	if err != nil {

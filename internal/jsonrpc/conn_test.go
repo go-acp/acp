@@ -265,6 +265,49 @@ func TestCancelOutgoingCall(t *testing.T) {
 	}
 }
 
+func TestCancelOutgoingCallSendsOneCancel(t *testing.T) {
+	t.Parallel()
+	endA, endB := newPipes()
+	connA := newConn(t, endA, nil)
+	lines := make(chan string, 16)
+	go func() {
+		scanner := bufio.NewScanner(endB)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	ctx, cancel := context.WithCancel(withTimeout(t))
+	call, err := connA.Request(ctx, "slow", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request := <-lines; !strings.Contains(request, `"method":"slow"`) {
+		t.Fatalf("got %s", request)
+	}
+	call.Cancel()
+	cancel()
+	if _, err := call.Await(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	call.Cancel()
+	if _, err := connA.Request(withTimeout(t), "after", nil); err != nil {
+		t.Fatal(err)
+	}
+	cancels := 0
+	for line := range lines {
+		if strings.Contains(line, `"method":"after"`) {
+			break
+		}
+		if strings.Contains(line, `"method":"$/cancel_request"`) {
+			cancels++
+		}
+	}
+	if cancels != 1 {
+		t.Fatalf("sent %d $/cancel_request messages, want 1", cancels)
+	}
+}
+
 func TestHandlerWaitingOnPeerReturnsAtEOF(t *testing.T) {
 	t.Parallel()
 	endA, endB := newPipes()
