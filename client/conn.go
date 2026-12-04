@@ -30,6 +30,8 @@ type clientConn struct {
 	observer    Observer
 	cancelGrace time.Duration
 
+	sendMutex sync.Mutex
+
 	mutex          sync.Mutex
 	initialized    *acp.InitializeResponse
 	clientRequest  *acp.InitializeRequest
@@ -157,7 +159,6 @@ func (c *clientConn) start(ctx context.Context, method string, params, result an
 
 	params = shallowCopy(params)
 	decoded := newLike(result)
-	observer.ObserveCall(method, params)
 
 	var decodeErr error
 	onResponse := func(raw jsontext.Value, err error) {
@@ -171,7 +172,10 @@ func (c *clientConn) start(ctx context.Context, method string, params, result an
 		}
 		observer.ObserveResult(method, params, decoded, nil)
 	}
+	c.sendMutex.Lock()
+	observer.ObserveCall(method, params)
 	call, err := c.RPC.RequestObserved(ctx, method, encoded, onResponse)
+	c.sendMutex.Unlock()
 	if err != nil {
 		err = acprpc.FromRPCError(err)
 		observer.ObserveResult(method, params, nil, err)

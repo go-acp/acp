@@ -51,6 +51,7 @@ Outgoing notifications and calls wait until their message is written. Replies do
 - The Client gets session updates in receive order, and permission requests in their own goroutines, so it can wait for the user.
 - Calls check initialization and the Agent's capabilities before they send.
 - A call returns `ErrInvalidResponse` when the response is malformed or its result does not decode. The request may have taken effect. For a prompt, the error also matches `ErrPromptOutcomeUnknown`. `state.Store` treats such a close or delete as done.
+- An `Observer` sees the traffic of the connection. It gets updates, incoming requests and results in receive order, one at a time, before the handler or the caller sees them. It gets each outgoing call before the request is sent, in send order. Each call gets one result, also when the send fails or the connection closes, and the result comes before the call returns. When the caller's context ends first, the result comes later, when it arrives. An Observer must be safe for concurrent use, must not block, and must not call the connection.
 - `state.Store` applies the session updates as the spec defines. It gives a UI the current messages, tool calls, plans, children and activity of each session, and tells it when something changes.
 - `PermissionQueue` and `ElicitationQueue` hold open requests for a UI, and drop the requests that the Agent withdraws.
 

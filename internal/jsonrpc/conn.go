@@ -258,7 +258,7 @@ func (call *Call) Await(ctx context.Context) (jsontext.Value, error) {
 		case <-call.done:
 			return call.result, call.err
 		case <-writeDone:
-			if call.writeErr != nil {
+			if call.writeErr != nil && call.onResponse == nil {
 
 				return nil, call.writeErr
 			}
