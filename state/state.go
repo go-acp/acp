@@ -133,6 +133,7 @@ func (s *Store) openChildLocked(parentID, childID acp.SessionID) {
 		delete(s.opensWith, childID)
 		return
 	case !resuming && root != nil && root.Lifecycle != LifecycleUnknown:
+		child.Lifecycle = LifecycleClosed
 		return
 	}
 	if s.opensWith == nil {
@@ -388,7 +389,7 @@ func (s *Store) failResume(sessionID acp.SessionID, request any) {
 	}
 	s.endResumeLocked(sessionID, false)
 	s.discardChildStateLocked(sessionID)
-	s.settleChildrenLocked(sessionID, false)
+	s.settleChildrenLocked(sessionID, session.Lifecycle == LifecycleOpen)
 	s.notifyLocked()
 }
 
