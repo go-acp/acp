@@ -490,7 +490,7 @@ func (s *Store) ObserveDisconnect(error) {
 	}
 	var open []*Session
 	for _, session := range s.sessions {
-		if session.Lifecycle == LifecycleOpen {
+		if session.Lifecycle == LifecycleOpen || session.Lifecycle == LifecycleUnknown {
 			open = append(open, session)
 		}
 	}

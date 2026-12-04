@@ -67,7 +67,7 @@ func TestStoreObservesDisconnect(t *testing.T) {
 	if replay := store.Session("s2").Replay; replay != ReplayTruncated {
 		t.Errorf("resume in progress: replay %v, want truncated", replay)
 	}
-	if other := store.Session("other"); other.Lifecycle != LifecycleUnknown || other.Activity() != ActivityRunning {
-		t.Errorf("a session that was not open: %v and %v, want no change", other.Lifecycle, other.Activity())
+	if other := store.Session("other"); other.Lifecycle != LifecycleClosed || other.Activity() != ActivityUnconfirmed {
+		t.Errorf("a session seen only through updates: %v and %v, want closed and unconfirmed", other.Lifecycle, other.Activity())
 	}
 }
