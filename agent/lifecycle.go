@@ -329,6 +329,8 @@ func (c *agentConn) closeFlow(ctx context.Context, sessionID acp.SessionID, repl
 			if launch := c.prepareServing(sessionID); launch != nil {
 				launch()
 			}
+		} else if c.server != nil {
+			c.settleCommitted(sessionID, acprpc.ErrRequestCancelled)
 		}
 		c.mutex.Lock()
 		replies := append([]jsonrpc.Reply{reply}, record.closeReplies...)

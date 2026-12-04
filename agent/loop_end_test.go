@@ -99,6 +99,15 @@ func (a *loopAgent) documentedLoop(ctx context.Context, session Session) error {
 	}
 }
 
+type keyedLoopAgent struct {
+	*loopAgent
+	lookup func(key acp.IdempotencyKey) (acp.MessageID, bool, error)
+}
+
+func (a *keyedLoopAgent) LookupPromptKey(_ context.Context, _ acp.SessionID, key acp.IdempotencyKey) (acp.MessageID, bool, error) {
+	return a.lookup(key)
+}
+
 type loopHarness struct {
 	agent    *loopAgent
 	client   client.Conn
@@ -106,17 +115,22 @@ type loopHarness struct {
 	logs     *logRecorder
 }
 
-func newLoopHarness(t *testing.T, agent *loopAgent) *loopHarness {
+func newLoopHarness(t *testing.T, agent *loopAgent, lookup func(acp.IdempotencyKey) (acp.MessageID, bool, error), grace time.Duration) *loopHarness {
 	t.Helper()
 	clientTransport, agentTransport := newPipeTransports()
 	logs := &logRecorder{}
 	agent.conn = New(transport.NewStream(agentTransport, nil), &Options{
-		Info:           acp.Implementation{Name: "a", Version: "1"},
-		StrictDecoding: true,
-		Logger:         slog.New(logs),
+		Info:                 acp.Implementation{Name: "a", Version: "1"},
+		StrictDecoding:       true,
+		Logger:               slog.New(logs),
+		CommittedPromptGrace: grace,
 	})
+	var server SessionServer = agent
+	if lookup != nil {
+		server = &keyedLoopAgent{loopAgent: agent, lookup: lookup}
+	}
 	served := make(chan error, 1)
-	go func() { served <- agent.conn.Serve(agent) }()
+	go func() { served <- agent.conn.Serve(server) }()
 	recorder := newRecorder()
 	clientConn := client.New(transport.NewStream(clientTransport, nil), recorder, &client.Options{StrictDecoding: true})
 	t.Cleanup(func() {
@@ -196,7 +210,7 @@ func TestLoopEndAnswersPrompts(t *testing.T) {
 				<-release
 				return returned
 			}
-			h := newLoopHarness(t, agent)
+			h := newLoopHarness(t, agent, nil, 0)
 			sessionID := h.newSession(t)
 			ctx := testContext(t)
 			first := h.prompt(ctx, textPrompt(sessionID, "one"))
@@ -238,7 +252,7 @@ func TestLoopEndReportsIdleOnce(t *testing.T) {
 	agent.serve = func(ctx context.Context, session Session) error {
 		return session.Update(ctx, &acp.RunningStateUpdate{})
 	}
-	h := newLoopHarness(t, agent)
+	h := newLoopHarness(t, agent, nil, 0)
 	sessionID := h.newSession(t)
 	ctx := testContext(t)
 	h.recorder.waitFor(t, func(updates []acp.SessionUpdate) bool { return countIdle(updates) == 1 })
@@ -265,7 +279,7 @@ func TestLoopEndKeepsRecordedKey(t *testing.T) {
 		}
 		return prompt.Insert(ctx, "m_first")
 	}
-	h := newLoopHarness(t, agent)
+	h := newLoopHarness(t, agent, nil, 0)
 	sessionID := h.newSession(t)
 	ctx := testContext(t)
 	response, err := h.client.Prompt(ctx, keyedPrompt(sessionID, "one", "k1"))
@@ -291,7 +305,7 @@ func TestLoopEndLeavesSiblingsServing(t *testing.T) {
 		}
 		return agent.documentedLoop(ctx, session)
 	}
-	h := newLoopHarness(t, agent)
+	h := newLoopHarness(t, agent, nil, 0)
 	failed := h.newSession(t)
 	sibling := h.newSession(t)
 	ctx := testContext(t)
@@ -313,7 +327,7 @@ func TestNormalCloseIsNotLoopEnd(t *testing.T) {
 	t.Parallel()
 	agent := &loopAgent{}
 	agent.serve = agent.documentedLoop
-	h := newLoopHarness(t, agent)
+	h := newLoopHarness(t, agent, nil, 0)
 	ctx := testContext(t)
 	for range 1000 {
 		sessionID := h.newSession(t)
@@ -324,4 +338,122 @@ func TestNormalCloseIsNotLoopEnd(t *testing.T) {
 	if entries := h.logs.errors(); len(entries) > 0 {
 		t.Fatalf("a normal close took the failure path: %q", entries)
 	}
+}
+
+type settlementCase struct {
+	name   string
+	lookup bool
+	found  bool
+	grace  time.Duration
+	finish func(t *testing.T, h *loopHarness, prompt *QueuedPrompt, result <-chan promptResult, missCode acp.ErrorCode)
+}
+
+func TestCommittedPromptSettlement(t *testing.T) {
+	t.Parallel()
+	cases := []settlementCase{
+		{name: "lookup found", lookup: true, found: true, finish: func(t *testing.T, h *loopHarness, _ *QueuedPrompt, result <-chan promptResult, _ acp.ErrorCode) {
+			got := awaitResult(t, result)
+			if got.err != nil || got.response.MessageID != "stored" {
+				t.Fatalf("got %v, %v, want messageId stored", got.response, got.err)
+			}
+			h.recorder.waitFor(t, func(updates []acp.SessionUpdate) bool {
+				return strings.Contains(describe(updates), "user_message(stored)")
+			})
+		}},
+		{name: "lookup miss", lookup: true, finish: func(t *testing.T, h *loopHarness, _ *QueuedPrompt, result <-chan promptResult, missCode acp.ErrorCode) {
+			if got := awaitResult(t, result); !errors.Is(got.err, missCode) {
+				t.Fatalf("got %v, want %d", got.err, missCode)
+			}
+		}},
+		{name: "late insert", finish: func(t *testing.T, h *loopHarness, prompt *QueuedPrompt, result <-chan promptResult, _ acp.ErrorCode) {
+			waitUntil(t, func() bool {
+				prompt.queue.mutex.Lock()
+				defer prompt.queue.mutex.Unlock()
+				return prompt.settling
+			})
+			if err := prompt.Insert(testContext(t), "late"); err != nil {
+				t.Fatal(err)
+			}
+			got := awaitResult(t, result)
+			if got.err != nil || got.response.MessageID != "late" {
+				t.Fatalf("got %v, %v, want messageId late", got.response, got.err)
+			}
+			if h.logs.has("ending the connection") {
+				t.Fatal("the connection ended although the Agent inserted the prompt")
+			}
+		}},
+		{name: "grace expires", grace: 300 * time.Millisecond, finish: func(t *testing.T, h *loopHarness, _ *QueuedPrompt, result <-chan promptResult, _ acp.ErrorCode) {
+			if got := awaitResult(t, result); got.err == nil {
+				t.Fatalf("got messageId %q, want no answer", got.response.MessageID)
+			}
+			select {
+			case <-h.agent.conn.Done():
+			case <-time.After(testTimeout):
+				t.Fatal("the connection did not end")
+			}
+			if !h.logs.has("idempotencyKey=k1") {
+				t.Fatalf("no error log with the key: %q", h.logs.errors())
+			}
+		}},
+	}
+	paths := []struct {
+		name     string
+		close    bool
+		missCode acp.ErrorCode
+	}{
+		{"loop end", false, acp.ErrorCodeInternalError},
+		{"close", true, acp.ErrorCodeRequestCancelled},
+	}
+	for _, path := range paths {
+		for _, test := range cases {
+			t.Run(path.name+"/"+test.name, func(t *testing.T) {
+				t.Parallel()
+				runSettlement(t, test, path.close, path.missCode)
+			})
+		}
+	}
+}
+
+func runSettlement(t *testing.T, test settlementCase, closePath bool, missCode acp.ErrorCode) {
+	committed := make(chan *QueuedPrompt, 1)
+	proceed := make(chan struct{})
+	agent := &loopAgent{}
+	agent.serve = func(ctx context.Context, session Session) error {
+		prompt, err := session.NextPrompt(ctx)
+		if err != nil {
+			return err
+		}
+		if err := prompt.Commit(); err != nil {
+			return err
+		}
+		committed <- prompt
+		<-proceed
+		if closePath {
+			<-ctx.Done()
+		}
+		return nil
+	}
+	var armed atomic.Bool
+	var lookup func(acp.IdempotencyKey) (acp.MessageID, bool, error)
+	if test.lookup {
+		lookup = func(acp.IdempotencyKey) (acp.MessageID, bool, error) {
+			return "stored", armed.Load() && test.found, nil
+		}
+	}
+	h := newLoopHarness(t, agent, lookup, test.grace)
+	sessionID := h.newSession(t)
+	ctx := testContext(t)
+	result := h.prompt(ctx, keyedPrompt(sessionID, "x", "k1"))
+	prompt := <-committed
+	armed.Store(true)
+	close(proceed)
+	if closePath {
+		if _, err := h.client.CloseSession(ctx, &acp.CloseSessionRequest{SessionID: sessionID}); err != nil {
+			t.Fatal(err)
+		}
+		if h.logs.has("ServeSession returned") {
+			t.Fatalf("a normal close took the failure path: %q", h.logs.errors())
+		}
+	}
+	test.finish(t, h, prompt, result, missCode)
 }

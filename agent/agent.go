@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/go-acp/acp"
 )
@@ -93,6 +94,8 @@ type Options struct {
 	AcceptContent func(block *acp.OtherContentBlock) bool
 
 	AcceptMCPServer func(server *acp.OtherMCPServer) bool
+
+	CommittedPromptGrace time.Duration
 }
 
 type Recorder interface {

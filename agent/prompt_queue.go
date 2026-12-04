@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -47,6 +48,8 @@ type QueuedPrompt struct {
 	retries   []*PromptCall
 	committed bool
 	answered  bool
+	settling  bool
+	settled   chan struct{}
 }
 
 func (p *QueuedPrompt) Request() *acp.PromptRequest {
@@ -132,7 +135,7 @@ func (q *PromptQueue) Add(call *PromptCall) {
 		_ = call.Reject(errLoopEnded)
 		return
 	}
-	prompt := &QueuedPrompt{queue: q, inbox: inbox, session: sessionID, call: call}
+	prompt := &QueuedPrompt{queue: q, inbox: inbox, session: sessionID, call: call, settled: make(chan struct{})}
 	if key != "" {
 		inbox.keys[key] = &keyEntry{pending: prompt}
 	}
@@ -263,7 +266,30 @@ func (q *PromptQueue) fail(sessionID acp.SessionID) {
 	inbox.signal()
 }
 
+func (q *PromptQueue) takeCommitted(sessionID acp.SessionID) []*QueuedPrompt {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	inbox := q.sessions[sessionID]
+	if inbox == nil {
+		return nil
+	}
+	var prompts []*QueuedPrompt
+	for prompt := range inbox.unanswered {
+		if prompt.committed && !prompt.settling {
+			prompt.settling = true
+			prompts = append(prompts, prompt)
+		}
+	}
+	slices.SortFunc(prompts, func(a, b *QueuedPrompt) int {
+		return cmp.Compare(a.call.number.Load(), b.call.number.Load())
+	})
+	return prompts
+}
+
 func (p *QueuedPrompt) forgetLocked() {
+	if !p.answered {
+		close(p.settled)
+	}
 	p.answered = true
 	p.inbox.queue = slices.DeleteFunc(p.inbox.queue, func(queued *QueuedPrompt) bool { return queued == p })
 	delete(p.inbox.unanswered, p)
